@@ -4,9 +4,10 @@ import { Input } from './input.js';
 import { initAudio, sfx } from './audio.js';
 import { MISSION1 } from './mission1.js';
 import { MISSION2 } from './mission2.js';
+import { MISSION_TRAIN } from './mission_train.js';
 import { Briefing, dossierLines } from './briefing.js';
 
-const MISSIONS = [MISSION1, MISSION2];
+const MISSIONS = [MISSION1, MISSION_TRAIN, MISSION2];  // in Comet Line order: village, train south, the Pyrenees
 let mi = 0;
 let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return l; } catch { } return ['thompson', 'garand']; })();
 const saveLoadout = () => { try { localStorage.setItem('btl-loadout', JSON.stringify(loadout)); } catch { } };
@@ -37,7 +38,7 @@ function start() {
   R.setGame(game);
   paused = false;
   screen(null);
-  message(M.airmenStart ? M.title : `${M.title} — ${game.airmen.some(a => a.state === 'held') ? 'free the airmen' : 'get them across'}`, 2.6);
+  message(`${M.title} — ${M.disguise ? 'keep your cover' : game.airmen.some(a => a.state === 'held') ? 'free the airmen' : 'get them across'}`, 2.6);
 }
 
 function showMission(i) {
@@ -69,6 +70,7 @@ const BONUS = {
   td3: g => g.stats.takedowns >= 3,
   all: g => g.stats.saved === g.airmen.length,
   lamp: g => g.lamps.some(l => !l.on),
+  cover: g => !g.stats.blown,
 };
 
 function openBriefing(i) {
@@ -143,7 +145,7 @@ function objective() {
     if (d < bd) { bd = d; best = a; }
   }
   if (best) return { x: best.x, y: best.y, text: `Free the airmen (${game.airmen.filter(a => a.state !== 'held').length}/${game.airmen.length})` };
-  if (game.airmen.some(a => a.alive && a.state === 'follow')) return { ...game.extractCenter, text: game.def.extract === 'border' ? 'Get the airmen across the border' : 'Get the airmen to the boat' };
+  if (game.airmen.some(a => a.alive && a.state === 'follow')) return { ...game.extractCenter, text: game.def.extract === 'border' ? 'Get the airmen across the border' : game.def.extract === 'hide' ? 'Get the airmen to the baggage car' : 'Get the airmen to the boat' };
   return null;
 }
 
@@ -170,6 +172,22 @@ function hud() {
   $('ammo').innerHTML = P.reload > 0 ? '<i>RELOADING</i>' : `${g.mag}<small> / ${g.reserve}</small>`;
   $('nade-count').textContent = P.grenades;
   $('btn-nade').classList.toggle('cooking', !!P.cook);
+  // papers check: floating button over the Feldgendarm
+  const pp = $('btn-papers'), chk = game.state === 'play' && !paused && game.papersCheck && game.papersCheck.checking === game.player ? game.papersCheck : null;
+  pp.classList.toggle('show', !!chk);
+  if (chk && R.P) {
+    const [x, y] = R.P(chk.x, chk.y, 1.7);
+    pp.style.left = `${Math.max(70, Math.min(innerWidth - 70, x / R.dpr))}px`; pp.style.top = `${Math.max(80, Math.min(innerHeight - 30, y / R.dpr))}px`;
+  }
+  // cover meter (plain-clothes missions)
+  const cw = $('cover-wrap');
+  cw.style.display = game.def.disguise ? 'block' : 'none';
+  if (game.def.disguise) {
+    $('cover-fill').style.width = `${Math.max(0, P.cover) * 100}%`;
+    cw.classList.toggle('blown', !P.disguised);
+    cw.classList.toggle('warn', P.disguised && !!P.suspicious);
+    $('cover-label').textContent = P.disguised ? (P.suspicious ? 'COVER — BEING WATCHED' : 'COVER') : 'COVER BLOWN';
+  }
   const tk = $('btn-take'), take = game.state === 'play' && !paused ? game.takeTarget : null;
   tk.classList.toggle('show', !!take);
   if (take && R.P) {

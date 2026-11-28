@@ -31,6 +31,7 @@ const ENEMY = {
   mg:      { hp: 95, gun: 'mg42', speed: 0, vision: 14, hold: 99, turn: 1.7 },
   officer: { hp: 60, gun: 'luger', speed: 2.6, vision: 11, hold: 8, turn: 6 },
   dog:     { hp: 40, gun: null, speed: 5.2, vision: 7, hold: 0, turn: 9 },
+  checker: { hp: 60, gun: 'luger', speed: 1.1, vision: 9, hold: 8, turn: 6 },
 };
 const DOG_BARKS = ['WUFF!', 'WUFF WUFF!', 'GRRR...'];
 export const FUSE = 3.0;          // player grenade fuse — starts when the pin is pulled
@@ -65,13 +66,18 @@ export class Game {
     const B = this.level.buildings;
     this.fires = def.fires === 'houses'
       ? [B[2], B[7]].filter(Boolean).map(b => ({ x: (b.x0 + b.x1) / 2 + 0.6, y: (b.y0 + b.y1) / 2, z: 3.1 }))
-      : (def.fires || []).map(f => ({ x: f[0], y: f[1], z: 0.2 }));
+      : (def.fires || []).map(f => ({ x: f[0], y: f[1], z: f[2] ?? 0.2 }));
+    // the night train: scrolling countryside, wheel clack, tunnels
+    if (def.train) { this.scroll = 0; this.clackT = 0; this.tunnel = { next: 38, active: 0, warned: false, hitT: 0 }; }
+    // plain clothes: cover meter
+    this.player.disguised = !!def.disguise; this.player.cover = 1;
+    if (def.train) for (const e of this.actors) if (e.kind === 'enemy' && !e.patrol && e.type !== 'checker' && e.type !== 'dog') { e.angle = e.look0 = e.y < 7.5 ? Math.PI / 2 : -Math.PI / 2; }
     // where rescued airmen climb aboard: east end of the extraction dock
     let bx = 0, by = 0, n = 0;
     for (let y = 0; y < this.level.h; y++) for (let x = 0; x < this.level.w; x++)
       if (this.level.isExtract(x + 0.5, y + 0.5)) { bx += x + 0.5; by += y + 0.5; n++; }
     // where airmen go when they reach the extraction zone: the boat, or on across the border
-    this.boat = !n ? { x: 0, y: 0 } : def.extract === 'border' ? { x: bx / n, y: by / n - 4 } : { x: bx / n + 2.4, y: by / n };
+    this.boat = !n ? { x: 0, y: 0 } : def.extract === 'hide' ? { x: bx / n - 1, y: by / n } : def.extract === 'border' ? { x: bx / n, y: by / n - 4 } : { x: bx / n + 2.4, y: by / n };
     this.extractCenter = n ? { x: bx / n, y: by / n } : null;
   }
 
@@ -99,8 +105,11 @@ export class Game {
           range: 10, half: 0.24, hp: 3, on: true, lock: 0, spotT: 0 });
         break;
       }
-      case 'E': case 'V': case 'U': case 'M': case 'O': case 'D': {
-        const type = { E: 'rifle', V: 'rifle', U: 'smg', M: 'mg', O: 'officer', D: 'dog' }[s.c];
+      case 'C':
+        this.actors.push(Object.assign(base, { kind: 'civ', team: 2, hp: 1, maxHp: 1, duck: 0, angle: s.y < 7.5 ? Math.PI / 2 : -Math.PI / 2,
+          look: (Math.random() * 6) | 0 })); break;
+      case 'E': case 'V': case 'U': case 'M': case 'O': case 'D': case 'K': {
+        const type = { E: 'rifle', V: 'rifle', U: 'smg', M: 'mg', O: 'officer', D: 'dog', K: 'checker' }[s.c];
         const st = ENEMY[type];
         const e = Object.assign(base, {
           kind: 'enemy', type, team: 1, hp: st.hp, maxHp: st.hp, st, gun: WEAPONS[st.gun],
@@ -133,10 +142,12 @@ export class Game {
       if (!a.alive) { a.deadT = (a.deadT || 0) + dt; continue; }
       if (a.kind === 'enemy') this.updateEnemy(a, dt);
       else if (a.kind === 'airman') this.updateAirman(a, dt);
+      else if (a.kind === 'civ') a.duck = Math.max(0, a.duck - dt);
       a.flash = Math.max(0, a.flash - dt);
     }
     this.separate();
     this.updateLamps(dt);
+    if (this.def.train) this.updateTrain(dt);
     this.updateBullets(dt);
     this.updateGrenades(dt);
     for (const b of this.pendingBlasts) b.t -= dt;
@@ -287,7 +298,7 @@ export class Game {
 
     // grenades: hold to cook (pin pulled, fuse running), drag to place, release to throw
     if (acts.has('nadeStart') && !P.cook && P.rollT <= 0) {
-      if (P.grenades > 0) { P.grenades--; P.cook = { t: 0, tick: 0 }; sfx('pin', 0.8); }
+      if (P.grenades > 0) { P.grenades--; P.cook = { t: 0, tick: 0 }; sfx('pin', 0.8); if (P.disguised && P.watched) this.blowCover('A guard saw the grenade'); }
       else this.hooks.message('No grenades', 0.8);
     }
     if (P.cook) {
@@ -304,6 +315,31 @@ export class Game {
         P.cook = null;
       }
     }
+
+    // plain clothes: being watched while doing something odd drains your cover
+    if (P.disguised) {
+      let watched = false, nearOfficer = false;
+      for (const e of this.actors) {
+        if (e.kind !== 'enemy' || !e.alive || e.type === 'dog' || e.scared) continue;
+        const d = dist(e, P); if (d > 8) continue;
+        if ((Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.2 || d < 1.6) && L.los(e.x, e.y, P.x, P.y)) {
+          watched = true; if (d < 1.5 && e.type === 'officer') nearOfficer = true;
+        }
+      }
+      P.watched = watched;
+      let sus = 0;
+      if (watched) {
+        if (Math.hypot(P.vx, P.vy) > 3.0) sus += 0.4;
+        if (inp.aiming && inp.touch ? (inp.ax || inp.ay) : inp.steadyAim) sus += 0.55;
+        if (P.rollT > 0) sus += 1.2;
+        if (nearOfficer) sus += 0.12;
+        if (L.ch(Math.floor(P.x), Math.floor(P.y)) === 'L') sus += 0.6;
+      }
+      P.suspicious = sus > 0;
+      P.cover = sus ? P.cover - sus * dt : Math.min(1, P.cover + 0.04 * dt);
+      if (P.cover <= 0) this.blowCover('You drew too much attention');
+    }
+    if (acts.has('papers') && this.papersCheck && this.papersCheck.checking === P) this.papersCheck.papersOk = true;
 
     // slow health regen when out of the fight for a bit
     if (this.t - P.lastHurt > 4 && P.hp < P.maxHp) P.hp = Math.min(P.maxHp, P.hp + 12 * dt);
@@ -344,6 +380,11 @@ export class Game {
   }
   takedown(e) {
     const P = this.player;
+    if (P.disguised) for (const o of this.actors) {
+      if (o === e || o.kind !== 'enemy' || !o.alive || o.type === 'dog') continue;
+      const d = dist(o, P);
+      if (d < 8 && (Math.abs(angDiff(o.angle, Math.atan2(P.y - o.y, P.x - o.x))) < 1.2 || d < 1.6) && this.level.los(o.x, o.y, P.x, P.y)) { this.blowCover('Someone saw the takedown'); break; }
+    }
     P.tdT = 0.4; this.tdVictim = e; P.angle = Math.atan2(e.y - P.y, e.x - P.x); P.steady = 0;
     e.flash = 0.15; e.alive = false; e.deadAngle = P.angle; e.silent = true;
     this.stats.kills++; this.stats.takedowns++;
@@ -386,6 +427,7 @@ export class Game {
     if (Math.random() < 0.8) this.parts.push({ kind: 'casing', x: sh.x + Math.cos(angle + 1.6) * 0.2, y: sh.y + Math.sin(angle + 1.6) * 0.2, z: 0.8,
       vx: Math.cos(angle + 1.7) * rand(1.5, 3), vy: Math.sin(angle + 1.7) * rand(1.5, 3), vz: rand(1.5, 3), life: 1, max: 1, size: 0.06, a: rand(0, TAU) });
     sfx(W.snd, sh.kind === 'player' ? 0.75 : 0.9, sh.x, sh.y);
+    if (sh.kind === 'player' && sh.disguised) { if (!W.silent) this.blowCover('Gunshots!'); else if (sh.watched) this.blowCover('A guard saw you shoot'); }
     if (sh.kind === 'player') { this.makeNoise(sh.x, sh.y, W.noise); this.cam.shake = Math.max(this.cam.shake, W.silent ? 0.02 : W.semi ? 0.12 : W.bloom > 0.1 ? 0.09 : 0.05); }
     else this.makeNoise(sh.x, sh.y, 6);
   }
@@ -406,7 +448,7 @@ export class Game {
         for (const a of this.actors) {
           if (!a.alive || a.team === b.team || a === b.owner) continue;
           if (a.kind === 'airman' && a.state !== 'follow') continue;
-          if (a.scared) continue;
+          if (a.scared || a.kind === 'civ') continue;
           if (a.kind === 'player' && a.rollT > 0) continue; // i-frames while diving
           const dx = a.x - b.x, dy = a.y - b.y, rr = a.r + 0.07;
           if (dx * dx + dy * dy < rr * rr) {
@@ -481,6 +523,10 @@ export class Game {
   }
 
   makeNoise(x, y, radius) {
+    for (const c of this.actors) if (c.kind === 'civ' && radius > 5 && Math.hypot(c.x - x, c.y - y) < 7) {
+      if (c.duck <= 0 && Math.random() < 0.25) this.say(c, ['Mon Dieu!', 'Non, non!', 'Aïe!'][(Math.random() * 3) | 0], '#e0d6c2');
+      c.duck = 3;
+    }
     for (const e of this.actors) {
       if (e.kind !== 'enemy' || !e.alive || e.state === 'alert') continue;
       const d = Math.hypot(e.x - x, e.y - y);
@@ -490,6 +536,7 @@ export class Game {
 
   alert(e) {
     if (e.state === 'alert' || !e.alive) return;
+    if (this.player.disguised) this.blowCover(e.type === 'dog' ? 'The dog smelled the airmen' : 'The alarm was raised');
     e.state = 'alert'; e.aware = 1; e.reactT = rand(0.35, 0.7); e.alertT = this.t;
     if (e.type === 'dog') { this.bark(e); }
     else if (Math.random() < 0.35) this.say(e, SHOUTS[(Math.random() * SHOUTS.length) | 0], '#ffd27a');
@@ -504,6 +551,7 @@ export class Game {
   // ------------------------------------------------------------------ enemies
   updateEnemy(e, dt) {
     if (e.type === 'dog') return this.updateDog(e, dt);
+    if (e.type === 'checker' && this.player.disguised) return this.updateChecker(e, dt);
     const L = this.level, P = this.player, st = e.st;
     e.fireCd -= dt; e.reactT -= dt; e.retargetT -= dt;
     if (e.alertDelay > 0) { e.alertDelay -= dt; if (e.alertDelay <= 0) this.alert(e); }
@@ -564,7 +612,7 @@ export class Game {
           else { mvx = wx / wl; mvy = wy / wl; spd = 1.1; e.angle = Math.atan2(wy, wx); e.look0 = e.angle; }
         }
       }
-      if (canSee && T === P) {
+      if (canSee && T === P && !P.disguised) {
         const inFov = Math.abs(angDiff(e.angle, toT)) < (e.type === 'mg' ? 0.8 : 1.1);
         const pSpeed = Math.hypot(P.vx, P.vy);
         if (inFov) e.aware += dt * (d < 4 ? 3 : 0.5 + 1.8 * (vision - d) / vision) * (P.rollT > 0 ? 0.6 : 1);
@@ -621,6 +669,102 @@ export class Game {
       e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); this.pushBarrels(e);
       e.walk += spd * dt * 2.4;
     } else { e.vx = e.vy = 0; }
+  }
+
+  // ------------------------------------------------------------------ disguise
+  blowCover(reason) {
+    const P = this.player;
+    if (!P.disguised) return;
+    P.disguised = false; P.cover = 0; this.stats.blown = true; this.papersCheck = null;
+    this.hooks.message(`COVER BLOWN — ${reason}`, 2.6);
+    sfx('whistle', 0.9);
+    for (const e of this.actors) {
+      if (e.kind !== 'enemy' || !e.alive || e.state === 'alert') continue;
+      if (e.type === 'checker') { e.st = ENEMY.officer; e.checking = null; }
+      const d = dist(e, P);
+      if (d < 30) e.alertDelay = 0.15 + d * 0.04;
+    }
+  }
+  updateChecker(e, dt) {
+    const P = this.player, L = this.level;
+    e.flash = Math.max(0, e.flash - dt);
+    if (!e.checked) { e.checked = new Map(); e.dir = 1; }
+    const finish = (t, txt) => {
+      e.checked.set(t, this.t); e.checking = null; e.papersOk = false; e.warned = false; e.saidAir = false;
+      this.say(e, txt, '#ffd27a');
+      if (t === P) { this.papersCheck = null; sfx('stamp', 0.5); this.stats.checks = (this.stats.checks || 0) + 1; }
+    };
+    if (e.checking) {
+      const t = e.checking; e.checkT -= dt;
+      e.angle = Math.atan2(t.y - e.y, t.x - e.x);
+      const d = dist(e, t);
+      if (!t.alive) { e.checking = null; if (t === P) this.papersCheck = null; return; }
+      if (d > 1.3) { // follows you if you try to walk off
+        const mx = (t.x - e.x) / d, my = (t.y - e.y) / d; e.vx = mx * 2; e.vy = my * 2;
+        e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); e.walk += 2 * dt * 2.4;
+        if (t === P && d > 3) { P.cover -= dt * 0.5; }
+      } else e.vx = e.vy = 0;
+      if (t === P) {
+        this.papersCheck = e;
+        if (e.papersOk) finish(t, 'In Ordnung. Gute Reise.');
+        else if (e.checkT <= 0) {
+          if (e.warned) this.blowCover('You froze at the papers check');
+          else { e.warned = true; e.checkT = 3; P.cover -= 0.3; this.say(e, 'Papiere! SOFORT!', '#ff9a7a'); }
+        }
+      } else if (t.kind === 'airman') {
+        if (!e.saidAir && e.checkT < 1.2) { e.saidAir = true; this.say(t, P.alive && dist(P, t) < 3.5 ? '...' : 'Uh... oui? Bonjour?', '#c9f0ff'); }
+        if (e.checkT <= 0) {
+          if (P.alive && dist(P, t) < 3.5) finish(t, '...Na gut. Weiter.');
+          else { this.say(e, 'Der spricht kein Französisch!', '#ff9a7a'); this.blowCover("An airman couldn't answer the Feldgendarm"); }
+        }
+      } else if (e.checkT <= 0) finish(t, 'Merci.');
+      return;
+    }
+    // walk the aisle, turning round at the ends of the train
+    const aisle = 7.5;
+    if (e.x > 113 && e.dir > 0) e.dir = -1;
+    if (e.x < 19 && e.dir < 0) e.dir = 1;
+    const mx = e.dir, my = Math.max(-1, Math.min(1, (aisle - e.y) * 2)), ml = Math.hypot(mx, my);
+    e.vx = mx / ml * e.st.speed; e.vy = my / ml * e.st.speed;
+    e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); e.walk += e.st.speed * dt * 2.4;
+    e.angle += angDiff(e.angle, Math.atan2(e.vy, e.vx)) * Math.min(1, dt * 6);
+    // anyone to check?
+    const cands = [P, ...this.airmen.filter(a => a.alive && a.state === 'follow'), ...this.actors.filter(a => a.kind === 'civ')];
+    for (const c of cands) {
+      if (!c.alive) continue;
+      const dx = Math.abs(c.x - e.x), dy = Math.abs(c.y - e.y);
+      if (!(dist(c, e) < 1.5 || (dx < 0.7 && dy < 2.6))) continue;
+      if (this.t - (e.checked.get(c) ?? -99) < 45) continue;
+      e.checking = c; e.checkT = c === P ? 3.5 : c.kind === 'airman' ? 2.4 : 1.0;
+      this.say(e, c === P ? 'Papiere, bitte.' : c.kind === 'airman' ? 'Ihre Papiere?' : 'Papiere.', '#ffd27a');
+      break;
+    }
+  }
+
+  // ------------------------------------------------------------------ the train
+  updateTrain(dt) {
+    const T = this.tunnel, L = this.level;
+    this.scroll += dt * 14;
+    this.clackT -= dt;
+    if (this.clackT <= 0) { this.clackT = 0.5; sfx('clack', 0.3); }
+    this.cam.shake = Math.max(this.cam.shake, 0.015);
+    const sweep = () => {
+      const P = this.player;
+      if (P.alive && L.ch(Math.floor(P.x), Math.floor(P.y)) === 'L') {
+        this.damage(P, 45, { x: P.x, y: P.y - 1, team: -1 }, 0, 1); this.hooks.message('The tunnel wall clipped you!', 1.4);
+      }
+      for (const a of this.airmen) if (a.alive && a.state === 'follow' && L.ch(Math.floor(a.x), Math.floor(a.y)) === 'L') {
+        a.hp = 0; a.alive = false; a.state = 'dead'; this.stats.lost++; this.hooks.message('An airman was knocked off the train!', 1.8);
+      }
+    };
+    if (!T.active) {
+      if (this.t > T.next - 6 && !T.warned) { T.warned = true; this.hooks.message('TUNNEL AHEAD — get off the running boards!', 3); sfx('trainwhistle', 0.9); }
+      if (this.t >= T.next) { T.active = 4.5; T.warned = false; T.hitT = 0; sfx('rumble', 0.9); }
+    } else {
+      T.hitT -= dt; if (T.hitT <= 0) { T.hitT = 0.8; sweep(); }
+      T.active -= dt;
+      if (T.active <= 0) { T.active = 0; T.next = this.t + rand(35, 50); }
+    }
   }
 
   // ------------------------------------------------------------------ dogs
@@ -685,14 +829,14 @@ export class Game {
     }
     // nose: dogs smell you through walls up close and see you further out
     const d = dist(e, P);
-    const smells = P.alive && (d < 2.6 || (d < 4.6 && L.los(e.x, e.y, P.x, P.y)));
-    const sees = P.alive && d < e.st.vision * (this.night ? 0.8 : 1) && Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.3 && L.los(e.x, e.y, P.x, P.y);
+    const smells = P.alive && (this.def.disguise ? d < 1.7 : (d < 2.6 || (d < 4.6 && L.los(e.x, e.y, P.x, P.y))));
+    const sees = P.alive && !this.def.disguise && d < e.st.vision * (this.night ? 0.8 : 1) && Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.3 && L.los(e.x, e.y, P.x, P.y);
     if (e.state === 'idle') {
       if (smells || sees) e.aware += dt * (smells ? 2.6 : 1.4); else e.aware = Math.max(0, e.aware - dt * 0.3);
       if (e.aware > 0.3) { e.angle += angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x)) * Math.min(1, dt * 5); if (Math.random() < dt * 1.5) { sfx('growl', 0.5, e.x, e.y); } }
       if (e.aware >= 1) this.alert(e);
       // sniff around the post
-      else if (e.aware < 0.3) {
+      else if (e.aware < 0.3 && !this.def.disguise) { // (on the train the dog lies still in its corner)
         e.wanderT = (e.wanderT || 0) - dt;
         if (e.wanderT <= 0 || !e.wander) { e.wanderT = rand(2, 4); const a = rand(0, TAU), r = rand(0.5, 2); e.wander = { x: e.home.x + Math.cos(a) * r, y: e.home.y + Math.sin(a) * r }; }
         if (L.walkClear(e.x, e.y, e.wander.x, e.wander.y, e.r)) { if (this.dogMove(e, e.wander.x, e.wander.y, 1.4, dt) < 0.2) e.wander = null; } else e.wander = null;
@@ -817,7 +961,8 @@ export class Game {
       const a = A[i], b = A[j], dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r, d2 = dx * dx + dy * dy;
       if (d2 >= rr * rr || d2 < 1e-6) continue;
       const d = Math.sqrt(d2), push = (rr - d) / 2, nx = dx / d, ny = dy / d;
-      const wa = a.kind === 'player' || a.type === 'mg' ? 0.2 : 1, wb = b.kind === 'player' || b.type === 'mg' ? 0.2 : 1;
+      const wt = o => o.kind === 'civ' ? 0.02 : o.kind === 'player' || o.type === 'mg' ? 0.2 : 1;
+      const wa = wt(a), wb = wt(b);
       a.x -= nx * push * wa; a.y -= ny * push * wa; b.x += nx * push * wb; b.y += ny * push * wb;
     }
     for (const a of A) this.level.resolve(a);
@@ -1043,7 +1188,7 @@ export class Game {
     if (this.hitMark) this.hitMark = Math.max(0, this.hitMark - dt);
     // burning houses
     if (this.state === 'play') for (const f of this.fires) {
-      if (Math.random() < dt * 6) this.parts.push({ kind: 'smoke', x: f.x + rand(-0.3, 0.3), y: f.y + rand(-0.3, 0.3), z: f.z + 0.2, vx: rand(0.8, 1.3), vy: rand(-0.6, -0.3), vz: rand(0.15, 0.35), life: rand(2.5, 4), max: 4, size: rand(0.18, 0.3), grow: 0.16, shade: rand(35, 60), high: f.z > 1 });
+      if (Math.random() < dt * 6) this.parts.push({ kind: 'smoke', x: f.x + rand(-0.3, 0.3), y: f.y + rand(-0.3, 0.3), z: f.z + 0.2, vx: rand(0.8, 1.3) + (this.def.wind || 0), vy: rand(-0.6, -0.3), vz: rand(0.15, 0.35), life: rand(2.5, 4), max: 4, size: rand(0.18, 0.3), grow: 0.16, shade: rand(35, 60), high: f.z > 1 });
       if (Math.random() < dt * 14) this.parts.push({ kind: 'fire', x: f.x + rand(-0.4, 0.4), y: f.y + rand(-0.3, 0.3), z: f.z, vx: rand(0, 0.4), vy: 0, vz: rand(0.3, 0.8), life: rand(0.3, 0.6), max: 0.6, size: rand(0.1, 0.2) * (f.z > 1 ? 1 : 0.7), high: f.z > 1 });
       if (Math.random() < dt * 4) this.lights.push({ x: f.x, y: f.y, life: 0.3, max: 0.3, r: rand(3, 4.5), dim: f.z > 1 ? 0.35 : 0.6 });
     }

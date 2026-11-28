@@ -24,6 +24,11 @@ const LOOK = {
   mp40p: { len: 0.66 }, kar98p: { len: 0.86, wood: true },
   kar: { len: 0.86, wood: true }, mp40: { len: 0.66 }, mg42: { len: 0.96, w: 0.11 }, pistol: { len: 0.45, pistol: true },
 };
+THEMES.train = {
+  col: { grass: '#4e3b2a', floor: '#4e3b2a', ledge: '#2c2e31', dock: '#5a4632', water: '#1d3644', yard: '#4e3b2a', ford: '#4e3b2a', road: '#4e3b2a', cobble: '#4e3b2a' },
+  blotch: ['rgba(0,0,0,0.04)', 'rgba(255,230,200,0.03)'], bank: 'rgba(0,0,0,0)',
+  grade: 'rgb(150,146,172)', bg: '#141c16', tree: 'oak', night: true, under: 'floor', shadow: 0.22,
+};
 const rnd = (s) => { s = Math.sin(s * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 
 export class Renderer {
@@ -56,11 +61,13 @@ export class Renderer {
         const n = TILES[L.ch(x + dx, y + dy)];
         if (n.kind === 'cobble') return 'cobble';
       }
-      return t.kind === 'building' ? 'yard' : 'grass';
+      if (t.kind === 'void' || t.kind === 'loco') return 'void';
+      return t.kind === 'building' ? 'yard' : (TH.under || 'grass');
     };
     const COL = TH.col;
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
-      g.fillStyle = COL[kindAt(x, y)]; g.fillRect(x * GPX, y * GPX, GPX + 1, GPX + 1);
+      const k = kindAt(x, y); if (k === 'void') continue;
+      g.fillStyle = COL[k]; g.fillRect(x * GPX, y * GPX, GPX + 1, GPX + 1);
     }
     for (let i = 0; i < 900; i++) {
       const x = Math.random() * c.width, y = Math.random() * c.height, r = 20 + Math.random() * 90;
@@ -129,6 +136,30 @@ export class Renderer {
         if (k === 'ford') for (let i = 0; i < 3; i++) { g.fillStyle = 'rgba(120,120,110,0.6)'; g.beginPath(); g.arc(px + Math.random() * GPX, py + Math.random() * GPX, 3 + Math.random() * 3, 0, 7); g.fill(); }
       }
     }
+    if (def.train) {
+      for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+        const k = kindAt(x, y), px = x * GPX, py = y * GPX;
+        if (k === 'floor') {
+          g.strokeStyle = 'rgba(20,12,6,0.35)'; g.lineWidth = 1.5;
+          for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(px, py + i * GPX / 4); g.lineTo(px + GPX, py + i * GPX / 4); g.stroke(); }
+          if (y >= 6 && y <= 8) { // the aisle runner
+            g.fillStyle = y === 7 ? 'rgba(120,28,24,0.75)' : 'rgba(120,28,24,0.45)'; g.fillRect(px, py + (y === 6 ? GPX * 0.55 : 0), GPX + 1, y === 7 ? GPX : GPX * 0.45);
+            if (y === 7) { g.fillStyle = 'rgba(200,160,80,0.35)'; g.fillRect(px, py + 3, GPX + 1, 2); g.fillRect(px, py + GPX - 5, GPX + 1, 2); }
+          }
+        } else if (k === 'ledge') {
+          g.strokeStyle = 'rgba(120,120,125,0.35)'; g.lineWidth = 2;
+          for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(px + i * GPX / 5 + 4, py + 4); g.lineTo(px + i * GPX / 5 + 4, py + GPX - 4); g.stroke(); }
+        }
+      }
+      for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) if (kindAt(x, y) === 'void') g.clearRect(x * GPX, y * GPX, GPX, GPX);
+      // scenery for the countryside rushing past (repeats every 48 tiles)
+      this.scenery = [];
+      for (let i = 0; i < 26; i++) {
+        const top = i % 2 === 0, x = Math.random() * 48, y = top ? -4 + Math.random() * 6.2 : 12.8 + Math.random() * 6;
+        const r = Math.random();
+        this.scenery.push(r < 0.6 ? { type: 'tree', x, y, s: 0.5 + Math.random() * 0.6, k: Math.random() } : r < 0.8 ? { type: 'field', x, y, w: 3 + Math.random() * 6, h: 1.5 + Math.random() * 2 } : { type: 'house', x, y, k: Math.random() });
+      }
+    }
     // soft banks along every water edge
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
       if (kindAt(x, y) !== 'water') continue;
@@ -182,8 +213,9 @@ export class Renderer {
   // ---------------------------------------------------------------- frame
   draw(game, ui) {
     this.paintDecals();
+    this.uiAiming = !!ui.aiming;
     const ctx = this.ctx, W = this.cv.width, H = this.cv.height, L = game.level;
-    const ppu = Math.min(W, H) / (W > H ? 10.5 : 9.5) * (game.cam.zoom || 1);
+    const ppu = Math.min(W, H) / (W > H ? 10.5 : 9.5) * (game.cam.zoom || 1) * (game.def.zoom || 1);
     const sh = game.cam.shake;
     // keep the view inside the map so we never show the void past the edges
     const hw = W / 2 / ppu, hh = H / 2 / ppu;
@@ -196,6 +228,7 @@ export class Renderer {
 
     // ground
     ctx.fillStyle = this.th.bg; ctx.fillRect(0, 0, W, H);
+    if (game.def.train) this.drawLandscape(game, cx, cy, ppu, W, H);
     let sx = (cx - W / 2 / ppu) * GPX, sy = (cy - H / 2 / ppu) * GPX, sw = W / ppu * GPX, shh = H / ppu * GPX;
     let dx = 0, dy = 0, dw = W, dh = H;
     if (sx < 0) { const k = -sx / sw; dx += k * W; dw -= k * W; sw += sx; sx = 0; }
@@ -220,7 +253,7 @@ export class Renderer {
       ctx.stroke(); ctx.setLineDash([]);
       if (vis(e.x, e.y + 3)) {
         if (game.def.extract === 'boat') this.drawBoat(game.boat, t);
-        else this.drawBorderSign(e);
+        else if (game.def.extract === 'border') this.drawBorderSign(e);
       }
     }
 
@@ -243,6 +276,11 @@ export class Renderer {
       ctx.beginPath(); ctx.ellipse(a, c, ppu * 0.85, ppu * 0.7, 0, 0, 7); ctx.fill();
     }
 
+    // ---- tunnel warning: the running boards flash red
+    if (game.tunnel && (game.tunnel.warned || game.tunnel.active > 0) && Math.sin(t * 10) > -0.2) {
+      ctx.fillStyle = 'rgba(255,40,30,0.28)';
+      for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) if (L.ch(x, y) === 'L' && vis(x, y)) { const [ax, ay] = P(x, y); ctx.fillRect(ax, ay, ppu + 1, ppu + 1); }
+    }
     // ---- campfires
     for (const f of game.fires) if (f.z < 1 && vis(f.x, f.y)) this.drawCampfire(f);
     // ---- pickups, barrels, bodies
@@ -283,6 +321,7 @@ export class Renderer {
     items.sort((a, b) => a.z - b.z || a.d - b.d);
     for (const it of items) it.B ? this.drawHouse(it.B, cx, cy) : this.drawBlock(it.b, L);
 
+    if (game.def.train) this.drawLoco(t);
     this.drawParts(game, true);
 
     // ---- ghosts: you can always see yourself and your airmen through roofs
@@ -293,7 +332,16 @@ export class Renderer {
     // ---- colour grade (late afternoon) + lights
     ctx.globalCompositeOperation = 'multiply';
     ctx.fillStyle = this.th.grade; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    if (game.tunnel && game.tunnel.active > 0) { ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(0, 0, W, H); }
     ctx.globalCompositeOperation = 'lighter';
+    if (game.def.lights) for (const [lx0, ly0] of game.def.lights) {
+      if (!vis(lx0, ly0)) continue;
+      const [lx, ly] = P(lx0, ly0, 1.2), r = ppu * 3.4 * (0.96 + Math.sin(t * 9 + lx0) * 0.04);
+      const gr2 = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
+      gr2.addColorStop(0, 'rgba(255,205,130,0.5)'); gr2.addColorStop(1, 'rgba(255,170,80,0)');
+      ctx.fillStyle = gr2; ctx.fillRect(lx - r, ly - r, r * 2, r * 2);
+    }
     for (const l of game.lamps) if (l.on && vis(l.x, l.y)) this.drawBeam(l);
     for (const l of game.lights) {
       const [x, y] = P(l.x, l.y, 0.5), r = l.r * ppu, k = (l.life / l.max) * (l.dim || 1);
@@ -331,6 +379,10 @@ export class Renderer {
       ruin: ['#837c70', '#9a9386', '#6f695e'],
       sandbag: ['#958457', '#b3a276', '#857650'],
       crate: ['#6a4f30', '#8d6c42', '#5a4228'],
+      trainwall: ['#33432f', '#4a5c40', '#283624'],
+      loco: ['#151517', '#26262a', '#0f0f11'],
+      bench: ['#2f4430', '#4f6d47', '#273a28'],
+      table: ['#5a4028', '#e6dfcf', '#4a3420'],
       rock: ['#5b5f68', '#80858f', '#4b4f57'],
       tower: ['#4a3a2c', '#5e4a38', '#3e3024'],
     }[t.kind];
@@ -375,6 +427,14 @@ export class Renderer {
       const i1 = P(x + 0.1, y + 0.1, h), i2 = P(x + 0.9, y + 0.1, h), i3 = P(x + 0.9, y + 0.9, h), i4 = P(x + 0.1, y + 0.9, h);
       this.quad(i1, i2, i3, i4); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(i1[0], i1[1]); ctx.lineTo(i3[0], i3[1]); ctx.moveTo(i2[0], i2[1]); ctx.lineTo(i4[0], i4[1]); ctx.stroke();
+    } else if (t.kind === 'trainwall') {
+      ctx.strokeStyle = 'rgba(210,180,90,0.55)'; ctx.lineWidth = s * 0.06;
+      const m1 = P(x, y + 0.5, h), m2 = P(x + 1, y + 0.5, h); ctx.beginPath(); ctx.moveTo(m1[0], m1[1]); ctx.lineTo(m2[0], m2[1]); ctx.stroke();
+    } else if (t.kind === 'loco') {
+      if ((x + y) % 3 === 0) { const [rx, ry] = P(x + 0.5, y + 0.5, h); ctx.fillStyle = '#3a3a3e'; ctx.beginPath(); ctx.arc(rx, ry, s * 0.07, 0, 7); ctx.fill(); }
+      if (y === 7 && x === 9) { const [cx2, cy2] = P(9.5, 7.5, h + 0.3); ctx.fillStyle = '#0a0a0a'; ctx.beginPath(); ctx.arc(cx2, cy2, s * 0.45, 0, 7); ctx.fill(); ctx.fillStyle = '#2a2a2a'; ctx.beginPath(); ctx.arc(cx2, cy2, s * 0.3, 0, 7); ctx.fill(); }
+    } else if (t.kind === 'table') {
+      const [cx2, cy2] = P(x + 0.5, y + 0.5, h + 0.01); ctx.fillStyle = 'rgba(255,240,200,0.9)'; ctx.beginPath(); ctx.arc(cx2, cy2, s * 0.08, 0, 7); ctx.fill();
     } else if (t.kind === 'rock') {
       for (let i = 0; i < 3; i++) {
         const [px, py] = P(x + 0.2 + rnd(b.s * 4 + i) * 0.6, y + 0.2 + rnd(b.s * 6 + i) * 0.6, h + 0.02);
@@ -597,10 +657,13 @@ export class Renderer {
   // ---------------------------------------------------------------- soldiers
   drawActor(a, game, ghost = false) {
     if (a.type === 'dog') return this.drawDog(a, game);
+    if (a.kind === 'civ') return this.drawCiv(a);
     const ctx = this.ctx, P = this.P, ppu = this.ppu;
     const isP = a.kind === 'player', isA = a.kind === 'airman', E = a.kind === 'enemy';
-    const pal = isP ? { body: '#5d6838', dark: '#3f4826', helm: '#4c5729', rim: '#3a4220' }
-      : isA ? { body: '#6e4a2c', dark: '#4a3120', helm: '#5a3b22', rim: '#3e2817' }
+    const plain = game.def.disguise && (isA || (isP && a.disguised));
+    const pal = isP ? (plain ? { body: '#4a3a2c', dark: '#2e241b', helm: '#2b2622', rim: '#1d1916' } : { body: '#5d6838', dark: '#3f4826', helm: '#4c5729', rim: '#3a4220' })
+      : isA ? (plain ? [{ body: '#3c4656', dark: '#262c36', helm: '#4a4038', rim: '#2e2822' }, { body: '#5a5550', dark: '#3a3733', helm: '#3c3a36', rim: '#24221f' }, { body: '#4d3f35', dark: '#30271f', helm: '#5b4a3a', rim: '#3a2e24' }][this.game.airmen.indexOf(a) % 3] : { body: '#6e4a2c', dark: '#4a3120', helm: '#5a3b22', rim: '#3e2817' })
+      : a.type === 'checker' ? { body: '#5a6256', dark: '#3c423a', helm: '#4a5248', rim: '#2a2f29' }
       : a.type === 'officer' ? { body: '#4d5250', dark: '#323634', helm: '#3a3e3c', rim: '#1f2221' }
       : { body: '#666b5e', dark: '#45493f', helm: '#565c52', rim: '#3a3f37' };
     const flash = a.flash > 0 && !ghost;
@@ -637,7 +700,8 @@ export class Renderer {
 
     // weapon + hands
     if (!sitting && !rolling) {
-      const gz = 0.88, gun = isP ? game.gun.id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
+      const hidden = isP && a.disguised && !(this.uiAiming);
+      const gz = 0.88, gun = hidden ? null : isP ? game.gun.id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
       if (gun) {
         const len = lk.len;
         const [g0x, g0y, gf] = P(a.x + ca * 0.05 + sa * 0.08, a.y + sa * 0.05 - ca * 0.08, gz);
@@ -676,13 +740,21 @@ export class Renderer {
     }
     // head
     const [hx, hy, hf] = P(a.x - ca * 0.02, a.y - sa * 0.02, hz), hs = ppu * hf;
-    if (E && a.type !== 'officer') { // stahlhelm: wide flared rim
+    if (plain) { // fedora / flat cap
+      ctx.fillStyle = flash ? '#fff' : pal.rim; ctx.beginPath(); ctx.arc(hx, hy, hs * (isP ? 0.23 : 0.18), 0, 7); ctx.fill();
+      ctx.fillStyle = flash ? '#fff' : pal.helm; ctx.beginPath(); ctx.arc(hx - ca * hs * 0.02, hy - sa * hs * 0.02, hs * 0.14, 0, 7); ctx.fill();
+      if (isP) { ctx.strokeStyle = '#6b2a22'; ctx.lineWidth = hs * 0.03; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.15, 0, 7); ctx.stroke(); }
+    } else if (E && a.type !== 'officer' && a.type !== 'checker') { // stahlhelm: wide flared rim
       ctx.fillStyle = flash ? '#fff' : pal.rim; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.22, 0, 7); ctx.fill();
       ctx.fillStyle = flash ? '#fff' : pal.helm; ctx.beginPath(); ctx.arc(hx + ca * hs * 0.02, hy + sa * hs * 0.02, hs * 0.16, 0, 7); ctx.fill();
     } else if (E) { // officer's peaked cap
       ctx.fillStyle = '#1a1a1a'; ctx.beginPath(); ctx.arc(hx + ca * hs * 0.1, hy + sa * hs * 0.1, hs * 0.13, ang - 1.2, ang + 1.2); ctx.fill();
       ctx.fillStyle = flash ? '#fff' : pal.helm; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.17, 0, 7); ctx.fill();
       ctx.strokeStyle = '#a8a8a0'; ctx.lineWidth = hs * 0.02; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.12, 0, 7); ctx.stroke();
+      if (a.type === 'checker') { // Feldgendarm's metal gorget on his chest
+        const [gx2, gy2] = P(a.x + ca * 0.12, a.y + sa * 0.12, 0.85);
+        ctx.strokeStyle = '#d8d8cc'; ctx.lineWidth = hs * 0.05; ctx.beginPath(); ctx.arc(gx2, gy2, hs * 0.1, ang - 1.3, ang + 1.3); ctx.stroke();
+      }
     } else if (isA) { // leather flying cap + goggles
       ctx.fillStyle = flash ? '#fff' : pal.helm; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.16, 0, 7); ctx.fill();
       ctx.strokeStyle = '#9aa8ad'; ctx.lineWidth = hs * 0.04; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.13, ang - 0.9, ang + 0.9); ctx.stroke();
@@ -723,6 +795,92 @@ export class Renderer {
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(bx2 - w / 2, by2, w, ppu * 0.07);
       ctx.fillStyle = '#6fc7ff'; ctx.fillRect(bx2 - w / 2, by2, w * Math.max(0, a.hp / a.maxHp), ppu * 0.07);
     }
+  }
+
+  // the engine: boiler, smokebox, chimney, dome and cab drawn over the loco tiles
+  drawLoco(t) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, z = 2.35;
+    const poly = (pts, z2, fill) => { ctx.beginPath(); pts.forEach(([x, y], i) => { const [a, b] = P(x, y, z2); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); };
+    poly([[3.2, 5.3], [12.6, 5.3], [12.6, 9.7], [3.2, 9.7]], z, '#1b1b20');                      // running plate
+    poly([[3.6, 6.0], [12.4, 6.0], [12.4, 9.0], [3.6, 9.0]], z + 0.35, '#26262c');               // boiler
+    poly([[3.6, 6.9], [12.4, 6.9], [12.4, 8.1], [3.6, 8.1]], z + 0.38, 'rgba(120,120,140,0.22)'); // boiler highlight
+    for (const bx of [5.5, 8, 10.5]) poly([[bx, 6.0], [bx + 0.12, 6.0], [bx + 0.12, 9.0], [bx, 9.0]], z + 0.37, '#8a6a2a'); // brass bands
+    poly([[3.2, 6.2], [3.7, 6.2], [3.7, 8.8], [3.2, 8.8]], z + 0.3, '#121214');                   // smokebox door
+    const circ = (x, y, z2, r, fill) => { const [a, b, f] = P(x, y, z2); ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(a, b, ppu * f * r, 0, 7); ctx.fill(); };
+    circ(9.5, 7.5, z + 0.8, 0.42, '#101012'); circ(9.5, 7.5, z + 0.85, 0.26, '#2c2a28');           // chimney (smoke rises here)
+    circ(7.2, 7.5, z + 0.6, 0.38, '#3a2e1c'); circ(7.2, 7.5, z + 0.62, 0.25, '#8a6a2a');          // steam dome
+    poly([[12.6, 5.2], [16.2, 5.2], [16.2, 9.8], [12.6, 9.8]], z + 0.5, '#3a1f1a');               // cab roof
+    poly([[12.6, 5.2], [16.2, 5.2], [16.2, 5.5], [12.6, 5.5]], z + 0.52, '#5a2f26');
+    const glow = 0.35 + Math.sin(t * 7) * 0.1; const [fx, fy] = P(13.2, 7.5, z + 0.1);              // firebox glow under the cab
+    const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, ppu * 1.4); g.addColorStop(0, `rgba(255,140,40,${glow})`); g.addColorStop(1, 'rgba(255,100,20,0)');
+    ctx.fillStyle = g; ctx.fillRect(fx - ppu * 1.4, fy - ppu * 1.4, ppu * 2.8, ppu * 2.8);
+  }
+
+  drawCiv(a) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, ang = a.angle, ca = Math.cos(ang), sa = Math.sin(ang);
+    const COATS = ['#5b4a3d', '#3e4a5a', '#6a5a4a', '#4a3a48', '#5a5a52', '#6e3e32'], HATS = ['#2a2420', '#3a3a3a', null, '#4a2e28', '#2e3440', null];
+    const z = a.duck > 0 ? 0.35 : 0.6, [sx, sy, sf] = P(a.x + 0.08, a.y + 0.08);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(sx, sy, ppu * sf * 0.3, ppu * sf * 0.24, 0, 0, 7); ctx.fill();
+    const [bx, by, bf] = P(a.x, a.y, z), s = ppu * bf;
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+    ctx.fillStyle = COATS[a.look]; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-s * 0.15, -s * 0.26, s * 0.3, s * 0.52, s * 0.12) : ctx.rect(-s * 0.15, -s * 0.26, s * 0.3, s * 0.52); ctx.fill();
+    ctx.restore();
+    const [hx, hy, hf] = P(a.x - ca * 0.02, a.y - sa * 0.02, z + 0.22), hs = ppu * hf;
+    ctx.fillStyle = '#c89a78'; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.13, 0, 7); ctx.fill();
+    const hat = HATS[a.look];
+    if (hat) { ctx.fillStyle = hat; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.16, 0, 7); ctx.fill(); }
+    else { ctx.fillStyle = '#5a3a24'; ctx.beginPath(); ctx.arc(hx - ca * hs * 0.03, hy - sa * hs * 0.03, hs * 0.13, 0, 7); ctx.fill(); }
+  }
+
+  drawLandscape(game, cx, cy, ppu, W, H) {
+    const ctx = this.ctx, P = this.P, sc = game.scroll || 0, x0 = cx - W / 2 / ppu - 4, x1 = cx + W / 2 / ppu + 4;
+    if (game.tunnel && game.tunnel.active > 0) { // brick tunnel walls rushing past
+      ctx.fillStyle = '#0d0c0c'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = 'rgba(110,80,60,0.35)'; ctx.lineWidth = 3;
+      for (let x = Math.floor(x0); x < x1; x++) { const wx = x + ((sc * 2) % 1); const [a1, b1] = P(wx, -6), [a2, b2] = P(wx, 22); ctx.beginPath(); ctx.moveTo(a1, b1); ctx.lineTo(a2, b2); ctx.stroke(); }
+      return;
+    }
+    ctx.fillStyle = '#1c2a1d'; ctx.fillRect(0, 0, W, H);
+    // track bed + sleepers
+    for (const yy of [2.55, 11.95]) {
+      const [, ya] = P(0, yy), [, yb] = P(0, yy + 0.5);
+      ctx.fillStyle = '#2b2a27'; ctx.fillRect(0, ya, W, yb - ya);
+      ctx.fillStyle = '#3d3226';
+      for (let x = Math.floor(x0); x < x1; x += 0.7) { const wx = x + (sc % 0.7); const [sx2, sy2] = P(wx, yy + 0.05), [ex, ey] = P(wx + 0.25, yy + 0.45); ctx.fillRect(sx2, sy2, ex - sx2, ey - sy2); }
+      ctx.strokeStyle = 'rgba(160,160,170,0.5)'; ctx.lineWidth = 2;
+      for (const o of [0.12, 0.38]) { const [, ry] = P(0, yy + o); ctx.beginPath(); ctx.moveTo(0, ry); ctx.lineTo(W, ry); ctx.stroke(); }
+    }
+    // scenery repeating every 48 tiles
+    for (const f of this.scenery || []) {
+      for (let n = Math.floor((x0 - f.x - sc) / 48); ; n++) {
+        const wx = f.x + sc % 48 + n * 48 - 48 * Math.floor(sc / 48) * 0;
+        const X = f.x + ((sc % 48) + 48) % 48 + n * 48;
+        if (X > x1 + 6) break;
+        if (X < x0 - 8) continue;
+        if (f.type === 'tree') {
+          const [tx, ty] = P(X, f.y);
+          ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.arc(tx + ppu * 0.3, ty + ppu * 0.25, ppu * f.s, 0, 7); ctx.fill();
+          ctx.fillStyle = f.k < 0.5 ? '#243a22' : '#2c4428'; ctx.beginPath(); ctx.arc(tx, ty, ppu * f.s, 0, 7); ctx.fill();
+          ctx.fillStyle = 'rgba(140,170,110,0.12)'; ctx.beginPath(); ctx.arc(tx - ppu * f.s * 0.3, ty - ppu * f.s * 0.3, ppu * f.s * 0.45, 0, 7); ctx.fill();
+        } else if (f.type === 'field') {
+          const [fx, fy] = P(X, f.y), [gx, gy] = P(X + f.w, f.y + f.h);
+          ctx.fillStyle = 'rgba(70,80,40,0.35)'; ctx.fillRect(fx, fy, gx - fx, gy - fy);
+          ctx.strokeStyle = 'rgba(40,45,25,0.4)'; ctx.lineWidth = 2;
+          for (let i = 1; i < 5; i++) { const [, ly] = P(0, f.y + f.h * i / 5); ctx.beginPath(); ctx.moveTo(fx, ly); ctx.lineTo(gx, ly); ctx.stroke(); }
+        } else {
+          const [hx, hy] = P(X, f.y), [hx2, hy2] = P(X + 2, f.y + 1.4);
+          ctx.fillStyle = '#3a2e28'; ctx.fillRect(hx, hy, hx2 - hx, hy2 - hy);
+          ctx.fillStyle = '#5a3a2e'; ctx.fillRect(hx, hy, hx2 - hx, (hy2 - hy) * 0.5);
+          if (f.k < 0.7) { ctx.fillStyle = 'rgba(255,210,120,0.9)'; ctx.fillRect(hx + (hx2 - hx) * 0.3, hy + (hy2 - hy) * 0.62, ppu * 0.25, ppu * 0.2); }
+        }
+        void wx;
+      }
+    }
+    // telegraph poles + wires along the top
+    ctx.strokeStyle = 'rgba(20,20,20,0.6)'; ctx.lineWidth = 1.5;
+    { const [, wy] = P(0, 1.6); ctx.beginPath(); ctx.moveTo(0, wy); ctx.lineTo(W, wy); ctx.stroke(); }
+    ctx.fillStyle = '#2a2018';
+    for (let x = Math.floor(x0 / 9) * 9; x < x1; x += 9) { const [px2, py2] = P(x + (sc % 9), 1.6); ctx.beginPath(); ctx.arc(px2, py2, ppu * 0.12, 0, 7); ctx.fill(); }
   }
 
   drawDog(a, game) {

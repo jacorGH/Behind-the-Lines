@@ -46,8 +46,10 @@ export class Briefing {
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const c = this.ctx, W = cv.width, H = cv.height;
     const v = this.view;
-    const s = Math.min(W / (v.sx * KX), H / v.sy);
-    const P = (lon, lat) => [W / 2 + (lon - v.cx) * KX * s, H / 2 - (lat - v.cy) * s];
+    // keep the route clear of the loadout panel at the bottom of the map
+    const lo = document.getElementById('loadout'), pad = lo && lo.offsetParent ? (lo.offsetHeight + 16) * dpr : 0, Hv = H - pad;
+    const s = Math.min(W / (v.sx * KX), Hv / v.sy);
+    const P = (lon, lat) => [W / 2 + (lon - v.cx) * KX * s, Hv / 2 - (lat - v.cy) * s];
     const t = (performance.now() - this.t0) / 1000;
     const k = Math.min(W, H) / 560; // type scale
 

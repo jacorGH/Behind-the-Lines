@@ -17,10 +17,18 @@ export const TILES = {
   'c': { kind: 'crate', solid: true, cover: 1, h: 0.8 },
   'K': { kind: 'rock', solid: true, opaque: true, cover: 2, h: 1.7 },
   'Q': { kind: 'tower', solid: true, opaque: true, cover: 2, h: 3.0 },
+  // the night train
+  'o': { kind: 'void', solid: true },
+  'L': { kind: 'ledge', slow: 0.55 },
+  '_': { kind: 'floor' },
+  'W': { kind: 'trainwall', solid: true, opaque: true, cover: 2, h: 1.3 },
+  'Z': { kind: 'loco', solid: true, opaque: true, cover: 2, h: 2.3 },
+  'b': { kind: 'bench', solid: true, cover: 1, h: 0.6 },
+  't': { kind: 'table', solid: true, cover: 1, h: 0.75 },
 };
 // P player, A held airman, F airman already with you, E rifleman, V patrolling rifleman,
 // U MP40 trooper, M MG42, O officer, S searchlight tower, B barrel, h/a/g pickups
-const SPAWN_CHARS = 'PAFEVUMOSDBhag';
+const SPAWN_CHARS = 'PAFEVUMOSDKCBhag';
 
 export class Level {
   constructor(def) {
@@ -37,7 +45,7 @@ export class Level {
           this.spawns.push({ c, x: x + 0.5, y: y + 0.5 });
           // spawns stand on whatever is around them (road/cobble/grass)
           const n = (rows[y][x - 1] || '.');
-          c = c === 'S' ? 'Q' : ',:=f'.includes(n) ? n : '.';
+          c = c === 'S' ? 'Q' : ',:=f_L'.includes(n) ? n : SPAWN_CHARS.includes(n) && (rows[y][x + 1] || '.') === '_' ? '_' : (this.def.spawnGround || '.');
         }
         if (!TILES[c]) c = '.';
         this.grid.push(c);

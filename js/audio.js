@@ -99,6 +99,16 @@ const SFX = {
   yelp(d, t) { tone(d, t, 0.25, 1400, 700, 0.3, 'sawtooth'); tone(d, t + 0.28, 0.25, 1300, 650, 0.22, 'sawtooth'); },
   growl(d, t) { noise(d, t, 0.6, 260, 180, 0.4, 'bandpass', 4); tone(d, t, 0.6, 85, 75, 0.25, 'sawtooth'); },
   bite(d, t) { noise(d, t, 0.08, 1500, 400, 0.8); tone(d, t, 0.06, 200, 90, 0.5, 'square'); },
+  clack(d, t) { noise(d, t, 0.05, 700, 300, 0.45, 'bandpass', 3); noise(d, t + 0.11, 0.05, 650, 280, 0.35, 'bandpass', 3); },
+  trainwhistle(d, t) {
+    for (const f of [520, 660, 780]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = f;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1600;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.08, t + 0.1); g.gain.setValueAtTime(0.08, t + 1.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.8);
+      o.connect(lp); lp.connect(g); g.connect(d); o.start(t); o.stop(t + 1.85);
+    }
+    noise(d, t, 1.8, 3000, 2000, 0.12, 'bandpass', 1);
+  },
   type(d, t) { noise(d, t, 0.025, 4200 + Math.random() * 1500, 2500, 0.5, 'bandpass', 2.5); tone(d, t, 0.02, 180, 120, 0.15, 'square'); },
   bell(d, t) { tone(d, t, 0.7, 2350, 2300, 0.18); tone(d, t, 0.4, 4700, 4650, 0.05); },
   stamp(d, t) { noise(d, t, 0.12, 500, 120, 0.9); tone(d, t, 0.1, 90, 50, 0.6); },
