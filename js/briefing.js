@@ -22,7 +22,7 @@ export class Briefing {
   constructor(canvas, paper) {
     this.cv = canvas; this.ctx = canvas ? canvas.getContext('2d') : null; this.paper = paper;
     this.raf = 0; this.typing = null;
-    paper.addEventListener('pointerdown', () => this.finishTyping());
+    paper.addEventListener('pointerdown', e => { if (!e.target.closest('button')) this.finishTyping(); });
   }
 
   // ---------------------------------------------------------------- map

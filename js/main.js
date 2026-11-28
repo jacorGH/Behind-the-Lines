@@ -149,7 +149,13 @@ function hud() {
   $('ammo').innerHTML = P.reload > 0 ? '<i>RELOADING</i>' : `${g.mag}<small> / ${g.reserve}</small>`;
   $('nade-count').textContent = P.grenades;
   $('btn-nade').classList.toggle('cooking', !!P.cook);
-  $('btn-td').classList.toggle('show', !!game.tdTarget && game.state === 'play');
+  const td = $('btn-td'), tgt = game.state === 'play' && !paused ? game.tdTarget : null;
+  td.classList.toggle('show', !!tgt);
+  if (tgt && R.P) { // float the button just above the guard's head
+    const [x, y] = R.P(tgt.x, tgt.y, 1.7);
+    const cx = Math.max(60, Math.min(innerWidth - 60, x / R.dpr)), cy = Math.max(70, Math.min(innerHeight - 30, y / R.dpr));
+    td.style.left = `${cx}px`; td.style.top = `${cy}px`;
+  }
   $('saved').textContent = `${game.stats.saved}/${game.airmen.length}`;
 }
 

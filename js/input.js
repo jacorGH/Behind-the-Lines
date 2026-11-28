@@ -14,6 +14,7 @@ export class Input {
     this.mouse = { x: 0, y: 0, down: false, rdown: false, used: false };
     this.nade = null;            // active grenade drag
     this.R = 58;                 // stick radius in CSS px
+    this.trig = { hist: [], armed: true, peak: 0, prevM: 0, prevMouse: false }; // semi-auto trigger state
 
     el.addEventListener('pointerdown', e => this.down(e));
     window.addEventListener('pointermove', e => this.moveP(e));
@@ -119,7 +120,35 @@ export class Input {
       if (this.nade.key || this.nade.mouse) nade = { mouse: true, x: this.mouse.x, y: this.mouse.y };
       else nade = { dx: this.nade.x - this.nade.ox, dy: this.nade.y - this.nade.oy };
     } else if (this.released) { nade = this.released; this.released = null; } // the frame you let go
+    // Semi-auto trigger (used by the Garand): one shot per pull. A pull is either pushing the
+    // stick out past the fire ring, or a light forward flick (a quick outward push) from wherever
+    // you were holding. Rotating at the same distance never fires. Ease back a little to re-arm.
+    let fireEdge = false;
+    const T = this.trig, now = performance.now();
+    if (this.aim.active) {
+      const m = Math.min(1, Math.hypot(this.aim.x, this.aim.y)), a = Math.atan2(this.aim.y, this.aim.x);
+      T.hist.push({ t: now, m, a });
+      while (T.hist.length && now - T.hist[0].t > 160) T.hist.shift();
+      let low = T.hist[0];
+      for (const h of T.hist) if (h.m < low.m) low = h;
+      const turn = Math.abs(Math.atan2(Math.sin(a - low.a), Math.cos(a - low.a)));
+      if (T.armed) {
+        const crossed = m > FIRE_RING && T.prevM <= FIRE_RING;
+        const flick = m - low.m > 0.16 && turn < 0.45 && m > 0.3;
+        if (crossed || flick) {
+          fireEdge = true; T.armed = false; T.peak = m; T.hist = [];
+          // shoot where you were aiming before the flick, not where the thumb slid to
+          ax = Math.cos(low.a); ay = Math.sin(low.a);
+        }
+      } else {
+        T.peak = Math.max(T.peak, m);
+        if (m < T.peak - 0.12 || m < 0.25) T.armed = true;
+      }
+      T.prevM = m;
+    } else { T.hist = []; T.armed = true; T.prevM = 0; }
+    if (this.mouse.used && !this.aim.active) { fireEdge = this.mouse.down && !T.prevMouse; }
+    T.prevMouse = this.mouse.down;
     const acts = new Set(this.actions); this.actions.clear();
-    return { mx, my, ax, ay, aiming, firing, steadyAim, acts, nade, touch: !this.mouse.used };
+    return { mx, my, ax, ay, aiming, firing, fireEdge, steadyAim, acts, nade, touch: !this.mouse.used };
   }
 }

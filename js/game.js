@@ -191,7 +191,7 @@ export class Game {
 
     // steady aim: hold the aim stick inside the inner ring (or right mouse) without firing.
     // The Garand settles into a precise, high-damage shot; the Thompson tightens a little.
-    if (inp.steadyAim && !inp.firing && P.reload <= 0 && !P.cook) {
+    if ((inp.steadyAim || (W0.ping && inp.aiming)) && !(inp.firing && !W0.ping) && P.reload <= 0 && !P.cook) {
       const rate = (mlen > 0.3 ? 0.45 : 1) / (W0.ping ? 0.75 : 0.5);
       P.steady = Math.min(W0.ping ? 1 : 0.6, (P.steady || 0) + dt * rate);
     } else if (!inp.firing) P.steady = Math.max(0, (P.steady || 0) - dt * 3);
@@ -238,7 +238,12 @@ export class Game {
         g.mag += take; g.reserve -= take;
       }
     }
-    if (inp.firing && P.rollT <= 0 && P.tdT <= 0 && !P.cook && P.reload <= 0 && P.fireCd <= 0) {
+    // Thompson: hold to fire. Garand: semi-auto, one shot per pull (buffered briefly so a pull
+    // during the bolt cycle still fires).
+    if (W.ping) { if (inp.fireEdge) P.trigger = 0.25; else P.trigger = Math.max(0, (P.trigger || 0) - dt); }
+    const pulling = W.ping ? P.trigger > 0 : inp.firing;
+    if (pulling && P.rollT <= 0 && P.tdT <= 0 && !P.cook && P.reload <= 0 && P.fireCd <= 0) {
+      P.trigger = 0;
       if (g.mag > 0) {
         g.mag--; P.fireCd = 1 / W.rof;
         const st = P.steady || 0;

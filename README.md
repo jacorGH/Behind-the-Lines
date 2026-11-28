@@ -16,9 +16,9 @@ Push to GitHub and turn on Pages (root folder). There's no build step and nothin
 
 - **Left thumb:** move. A gentle push creeps; guards hear you running up behind them.
 - **Right thumb:** inside the dashed inner ring you *aim* without firing, which steadies the shot. Push past the ring to *fire*.
-  - **M1 Garand:** hold steady until the line turns gold (STEADY), then push out. The shot does 2.4× damage and reaches further. Or just push straight out and fire fast like before.
+  - **M1 Garand:** semi-auto, one shot per pull. Hold the aim until the line turns gold (STEADY), then give a light forward flick. The shot does 2.4× damage and reaches further. Rotating while held never fires. To fire fast, push out, ease back a little, push out again.
 - **NADE:** hold to pull the pin and start cooking (3 s fuse), drag your thumb to place the throw, let go to throw. The arc and blast radius are previewed. Hold it too long and it goes off in your hand. A quick tap auto-targets.
-- **TAKEDOWN:** appears when you're behind an unaware guard. It's a silent kill, but a guard who finds the body raises the alarm.
+- **TAKEDOWN:** a button floats over the guard's head when you're behind an unaware guard. It's a silent kill, but a guard who finds the body raises the alarm.
 - **DIVE / SWAP / RELOAD** work as before.
 - **Searchlights** alert everything nearby if they catch you or your airmen. Three hits on the tower knocks the light out.
 - Desktop: WASD, mouse (left fire, right steady), hold G to cook, F takedown, Space dive, Q swap, R reload
