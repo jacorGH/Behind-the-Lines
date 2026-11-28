@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#1b1f14">
+  <title>Behind the Lines — Tech Demo</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div id="tl">
+      <div id="hp"><div id="hp-fill"></div></div>
+      <div id="obj"></div>
+    </div>
+    <div id="tr">
+      <div id="weapon">Thompson</div>
+      <div id="ammo">30</div>
+      <div id="saved-wrap">Airmen saved <b id="saved">0/3</b></div>
+    </div>
+    <button id="btn-pause" aria-label="Pause">II</button>
+    <div id="btns">
+      <button data-act="swap" class="b-small">SWAP</button>
+      <button data-act="reload" class="b-small">RELOAD</button>
+      <button data-act="grenade" id="btn-nade" class="b-big">NADE<span id="nade-count">3</span></button>
+      <button data-act="roll" class="b-big">DIVE</button>
+    </div>
+    <button data-act="takedown" id="btn-td">TAKEDOWN</button>
+    <div id="toast"></div>
+  </div>
+
+  <div id="title" class="menu">
+    <div class="card">
+      <div class="kicker">TECH DEMO</div>
+      <h1>BEHIND THE LINES</h1>
+      <div id="mission-tabs"></div>
+      <h2 id="m-title"></h2>
+      <p class="place" id="m-place"></p>
+      <p id="m-brief"></p>
+      <div class="controls">
+        <div><b>Left thumb</b> move</div>
+        <div><b>Right thumb</b> inner ring aims &amp; steadies, push out to fire</div>
+        <div><b>NADE</b> hold to cook, drag to place, let go to throw</div>
+        <div><b>TAKEDOWN</b> sneak up behind a guard</div>
+      </div>
+      <button id="start">OPEN BRIEFING</button>
+      <p class="hint">Best in landscape · Desktop: WASD, mouse (right-click to steady), Space dive, hold G grenade, F takedown, Q swap, R reload</p>
+    </div>
+  </div>
+
+  <div id="pause" class="menu">
+    <div class="card small">
+      <h1>PAUSED</h1>
+      <button id="resume">RESUME</button>
+      <button id="restart" class="alt">RESTART MISSION</button>
+      <button id="quit" class="alt">MISSION SELECT</button>
+    </div>
+  </div>
+
+  <div id="briefing" class="menu brief">
+    <div class="brief-wrap">
+      <div class="map-pane"><canvas id="map"></canvas><div class="map-cap">ESCAPE ROUTE — THE COMET LINE</div></div>
+      <div class="paper" id="paper">
+        <div class="skip-hint">TAP TO SKIP</div>
+        <div class="stamp">TOP SECRET</div>
+        <div class="typed"></div>
+        <div class="brief-btns"><button id="brief-back" class="alt">BACK</button><button id="brief-go">BEGIN MISSION</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="end" class="menu">
+    <div class="paper aar" id="aar">
+      <div class="skip-hint">TAP TO SKIP</div>
+      <div class="stamp" id="aar-stamp">ACCOMPLISHED</div>
+      <div class="typed"></div>
+      <div class="brief-btns col">
+        <button id="next">NEXT MISSION</button>
+        <button id="retry" class="alt">RETRY</button>
+        <button id="menu-btn" class="alt">MISSIONS</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

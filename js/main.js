@@ -1,0 +1,193 @@
+import { Game, WEAPONS } from './game.js';
+import { Renderer } from './render.js';
+import { Input } from './input.js';
+import { initAudio, sfx } from './audio.js';
+import { MISSION1 } from './mission1.js';
+import { MISSION2 } from './mission2.js';
+import { Briefing, dossierLines } from './briefing.js';
+
+const MISSIONS = [MISSION1, MISSION2];
+let mi = 0;
+const loadProgress = () => { try { return JSON.parse(localStorage.getItem('btl-progress') || '{}'); } catch { return {}; } };
+const saveProgress = (p) => { try { localStorage.setItem('btl-progress', JSON.stringify(p)); } catch { } };
+
+const $ = (id) => document.getElementById(id);
+const cv = $('game');
+const R = new Renderer(cv);
+const input = new Input(cv);
+const brief = new Briefing($('map'), $('paper'));
+const aar = new Briefing(null, $('aar'));
+let game = null, paused = false, last = performance.now(), toastT = 0;
+
+window.addEventListener('resize', () => R.resize());
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') setPaused(true); });
+
+function screen(id) {
+  for (const s of ['title', 'pause', 'end', 'briefing']) $(s).classList.toggle('show', s === id);
+  $('hud').classList.toggle('show', !id || id === 'pause');
+}
+
+function start() {
+  initAudio();
+  const M = MISSIONS[mi];
+  game = new Game(M, { message, onEnd });
+  R.setGame(game);
+  paused = false;
+  screen(null);
+  message(M.airmenStart ? M.title : `${M.title} — ${game.airmen.some(a => a.state === 'held') ? 'free the airmen' : 'get them across'}`, 2.6);
+}
+
+function showMission(i) {
+  mi = i; const M = MISSIONS[i], prog = loadProgress();
+  $('m-title').textContent = `Mission ${i + 1}: ${M.title}`;
+  $('m-place').textContent = M.place;
+  $('m-brief').textContent = M.brief;
+  $('mission-tabs').innerHTML = MISSIONS.map((m, k) =>
+    `<button class="tab ${k === i ? 'sel' : ''}" data-m="${k}"><b>${k + 1}</b> ${m.title}${prog[m.id] ? `<span class="star">★ ${prog[m.id]}</span>` : ''}</button>`).join('');
+  document.querySelectorAll('.tab').forEach(b => b.onclick = () => { sfx('click', 0.5); showMission(+b.dataset.m); });
+  // show the level behind the menu
+  game = new Game(M, { message() {}, onEnd() {} });
+  game.state = 'title'; R.setGame(game);
+}
+
+function setPaused(p) {
+  if (!game || game.state !== 'play') return;
+  paused = p; screen(p ? 'pause' : null);
+  if (!p) last = performance.now();
+}
+
+function message(text, dur = 1.5) {
+  const t = $('toast'); t.textContent = text; t.classList.add('show'); toastT = dur;
+}
+
+const BONUS = {
+  mg: g => !g.actors.some(a => a.kind === 'enemy' && a.type === 'mg' && a.alive),
+  td2: g => g.stats.takedowns >= 2,
+  td3: g => g.stats.takedowns >= 3,
+  all: g => g.stats.saved === g.airmen.length,
+  lamp: g => g.lamps.some(l => !l.on),
+};
+
+function openBriefing(i) {
+  mi = i; initAudio();
+  const M = MISSIONS[i];
+  game = new Game(M, { message() {}, onEnd() {} }); game.state = 'title'; R.setGame(game);
+  screen('briefing');
+  brief.show(M);
+  brief.type(dossierLines(M, i));
+}
+
+function onEnd(won, why, s, time) {
+  const M = MISSIONS[mi];
+  const acc = s.shots ? Math.round(s.hits / s.shots * 100) : 0;
+  const mm = Math.floor(time / 60), ss = String(Math.floor(time % 60)).padStart(2, '0');
+  const bonus = (M.bonus || []).map(b => ({ ...b, ok: won && !!BONUS[b.id]?.(game) }));
+  let medal = '';
+  if (won) {
+    const score = s.saved * 100 + acc * 2 - time * 0.4 + s.takedowns * 15 + bonus.filter(b => b.ok).length * 25;
+    medal = score > 330 ? 'Distinguished Service Cross' : score > 220 ? 'Silver Star' : 'Bronze Star';
+    const prog = loadProgress(), rank = ['Bronze Star', 'Silver Star', 'Distinguished Service Cross'];
+    if (!prog[M.id] || rank.indexOf(medal) > rank.indexOf(prog[M.id])) { prog[M.id] = medal; saveProgress(prog); }
+  }
+  const row = (k, v) => ({ text: `${k.padEnd(16, '.')} ${v}`, cls: 'stat' });
+  const lines = [
+    { text: 'AFTER-ACTION REPORT', cls: 'hdr' },
+    { text: `MISSION ${mi + 1} — ${M.briefing.op}`, cls: 'op' },
+    { text: `RESULT: ${won ? 'ACCOMPLISHED' : 'FAILED'} — ${why.toUpperCase()}`, cls: 'meta' },
+    { text: '—'.repeat(30), cls: 'rule', pause: 1 },
+    row('TIME', `${mm}:${ss}`),
+    row('AIRMEN SAVED', `${s.saved} / ${game.airmen.length}`),
+    row('ENEMIES DOWN', `${s.kills}${s.takedowns ? ` (${s.takedowns} SILENT)` : ''}`),
+    row('ACCURACY', `${acc}%`),
+  ];
+  if (bonus.length) {
+    lines.push({ text: 'BONUS', cls: 'sub' });
+    for (const b of bonus) lines.push({ text: `${b.ok ? '☒' : '☐'} ${b.text.toUpperCase()}`, cls: 'obj' + (b.ok ? ' got' : ' bonus') });
+  }
+  if (medal) lines.push({ text: `AWARDED: ${medal.toUpperCase()}`, cls: 'sub medal' });
+  $('aar-stamp').textContent = won ? (medal.split(' ')[0] === 'Distinguished' ? 'D.S.C.' : medal.toUpperCase()) : 'FAILED';
+  $('aar').classList.toggle('lost', !won);
+  $('next').style.display = won && mi < MISSIONS.length - 1 ? 'block' : 'none';
+  screen('end');
+  aar.type(lines, null, 140);
+}
+
+function objective() {
+  const P = game.player;
+  let best = null, bd = Infinity;
+  for (const a of game.airmen) {
+    if (!a.alive || a.state !== 'held') continue;
+    const d = Math.hypot(a.x - P.x, a.y - P.y);
+    if (d < bd) { bd = d; best = a; }
+  }
+  if (best) return { x: best.x, y: best.y, text: `Free the airmen (${game.airmen.filter(a => a.state !== 'held').length}/${game.airmen.length})` };
+  if (game.airmen.some(a => a.alive && a.state === 'follow')) return { ...game.extractCenter, text: game.def.extract === 'border' ? 'Get the airmen across the border' : 'Get the airmen to the boat' };
+  return null;
+}
+
+// grenade drag (CSS px from where your thumb pressed NADE) -> a spot on the ground
+function nadeTarget(n) {
+  if (!n || !R.cx) return null;
+  const P = game.player;
+  if (n.mouse) {
+    const x = (n.x * R.dpr - R.W / 2) / R.ppu + R.cx, y = (n.y * R.dpr - R.H / 2) / R.ppu + R.cy;
+    const dx = x - P.x, dy = y - P.y, d = Math.hypot(dx, dy), max = 12;
+    return d > max ? { x: P.x + dx / d * max, y: P.y + dy / d * max } : { x, y };
+  }
+  const len = Math.hypot(n.dx, n.dy);
+  if (len < 14) return null;                    // just held: use the default / auto target
+  const dist = 1.5 + (Math.min(len, 140) - 14) / 126 * 10.5;
+  return { x: P.x + n.dx / len * dist, y: P.y + n.dy / len * dist };
+}
+
+function hud() {
+  const P = game.player, g = game.gun, W = WEAPONS[g.id];
+  $('hp-fill').style.width = `${Math.max(0, P.hp / P.maxHp * 100)}%`;
+  $('hp-fill').classList.toggle('low', P.hp < 35);
+  $('weapon').textContent = W.name;
+  $('ammo').innerHTML = P.reload > 0 ? '<i>RELOADING</i>' : `${g.mag}<small> / ${g.reserve}</small>`;
+  $('nade-count').textContent = P.grenades;
+  $('btn-nade').classList.toggle('cooking', !!P.cook);
+  $('btn-td').classList.toggle('show', !!game.tdTarget && game.state === 'play');
+  $('saved').textContent = `${game.stats.saved}/${game.airmen.length}`;
+}
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!game) return;
+  if (game.state === 'title') { game.cam.x = game.level.w / 2 + Math.sin(now / 7000) * 9; game.cam.y = game.level.h / 2 + Math.cos(now / 9000) * 8; }
+  let ui = { aiming: false };
+  if (!paused) {
+    const P = game.player;
+    const ps = R.P ? R.P(P.x, P.y, 0.85) : [innerWidth / 2, innerHeight / 2];
+    ui = input.poll({ x: ps[0] / R.dpr, y: ps[1] / R.dpr });
+    ui.nadeTarget = nadeTarget(ui.nade);
+    if (ui.acts.has('pause')) { setPaused(true); }
+    else game.update(dt, ui);
+  }
+  const obj = game.state === 'play' ? objective() : null;
+  $('obj').textContent = obj ? obj.text : '';
+  R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, objective: obj });
+  hud();
+  if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('show'); }
+}
+
+$('start').onclick = () => openBriefing(mi);
+$('brief-go').onclick = () => { brief.hide(); start(); };
+$('brief-back').onclick = () => { brief.hide(); showMission(mi); screen('title'); };
+$('retry').onclick = start;
+$('next').onclick = () => openBriefing(Math.min(MISSIONS.length - 1, mi + 1));
+$('quit').onclick = () => { paused = false; showMission(mi); screen('title'); };
+$('menu-btn').onclick = () => { showMission(mi); screen('title'); };
+$('resume').onclick = () => setPaused(false);
+$('restart').onclick = start;
+$('btn-pause').addEventListener('pointerdown', e => { e.stopPropagation(); setPaused(true); });
+document.querySelectorAll('.menu button').forEach(b => b.addEventListener('pointerdown', () => { initAudio(); sfx('click', 0.6); }));
+
+showMission(0);
+screen('title');
+requestAnimationFrame(loop);
+// test hook
+window.__btl = { get game() { return game; }, start, input, showMission, R, openBriefing, brief };
