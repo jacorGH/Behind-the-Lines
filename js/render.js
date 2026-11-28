@@ -2,7 +2,6 @@
 // camera centre (true perspective from above), so houses, hedges and trees read as 3D.
 import { TILES } from './level.js';
 import { FUSE } from './game.js';
-import { FIRE_RING } from './input.js';
 
 const GPX = 40;          // ground texture pixels per tile
 const CAMZ = 14;         // camera height in tiles — lower = stronger lean
@@ -17,6 +16,13 @@ export const THEMES = {
     blotch: ['rgba(120,140,170,0.025)', 'rgba(255,255,255,0.03)'], bank: 'rgba(120,115,105,0.9)',
     grade: 'rgb(100,114,158)', shadow: 0.16, bg: '#1c2430', tree: 'pine', snow: true, night: true,
   },
+};
+// how each gun looks in a soldier's hands: length, wooden furniture, extras
+const LOOK = {
+  thompson: { len: 0.68, drum: true }, grease: { len: 0.6 }, bar: { len: 0.98, wood: true, w: 0.1 }, shotgun: { len: 0.82, wood: true, w: 0.09 },
+  garand: { len: 0.86, wood: true }, springfield: { len: 0.92, wood: true, scope: true }, sten: { len: 0.74, supp: true }, welrod: { len: 0.5, supp: true, pistol: true },
+  mp40p: { len: 0.66 }, kar98p: { len: 0.86, wood: true },
+  kar: { len: 0.86, wood: true }, mp40: { len: 0.66 }, mg42: { len: 0.96, w: 0.11 }, pistol: { len: 0.45, pistol: true },
 };
 const rnd = (s) => { s = Math.sin(s * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
 
@@ -177,7 +183,7 @@ export class Renderer {
   draw(game, ui) {
     this.paintDecals();
     const ctx = this.ctx, W = this.cv.width, H = this.cv.height, L = game.level;
-    const ppu = Math.min(W, H) / (W > H ? 10.5 : 9.5);
+    const ppu = Math.min(W, H) / (W > H ? 10.5 : 9.5) * (game.cam.zoom || 1);
     const sh = game.cam.shake;
     // keep the view inside the map so we never show the void past the edges
     const hw = W / 2 / ppu, hh = H / 2 / ppu;
@@ -251,7 +257,7 @@ export class Renderer {
 
     // ---- actors
     for (const a of game.actors) if (a.alive && !a.hidden && vis(a.x, a.y)) {
-      ctx.globalAlpha = a.state === 'boarding' ? Math.max(0, a.fade) : 1;
+      ctx.globalAlpha = a.state === 'boarding' || a.scared ? Math.max(0, a.fade) : 1;
       this.drawActor(a, game); ctx.globalAlpha = 1;
     }
     for (const g of game.grenades) this.drawGrenade(g, t);
@@ -550,6 +556,17 @@ export class Renderer {
   drawPickup(p) {
     const ctx = this.ctx, z = 0.25 + Math.sin(p.bob) * 0.08, [x, y, f] = this.P(p.x, p.y, z), s = this.ppu * f * (p.small ? 0.8 : 1);
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; const [gx, gy] = this.P(p.x, p.y); ctx.beginPath(); ctx.ellipse(gx, gy, s * 0.25, s * 0.15, 0, 0, 7); ctx.fill();
+    if (p.type === 'w') {
+      const lk = LOOK[p.gun] || { len: 0.7 }, a = p.a || 0.6, L2 = lk.len * s * 0.9;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+      ctx.strokeStyle = 'rgba(255,240,180,0.35)'; ctx.lineWidth = s * 0.16; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-L2 / 2, 0); ctx.lineTo(L2 / 2, 0); ctx.stroke();
+      ctx.strokeStyle = lk.wood ? '#6a4628' : '#2a2a2a'; ctx.lineWidth = s * 0.08;
+      ctx.beginPath(); ctx.moveTo(-L2 / 2, 0); ctx.lineTo(L2 / 2, 0); ctx.stroke();
+      ctx.strokeStyle = '#1d1d1d'; ctx.lineWidth = s * 0.045; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(L2 / 2, 0); ctx.stroke();
+      ctx.restore();
+      return;
+    }
     if (p.type === 'h') {
       ctx.fillStyle = '#e9e4d6'; ctx.fillRect(x - s * 0.22, y - s * 0.16, s * 0.44, s * 0.32);
       ctx.fillStyle = '#c0302a'; ctx.fillRect(x - s * 0.04, y - s * 0.12, s * 0.08, s * 0.24); ctx.fillRect(x - s * 0.12, y - s * 0.04, s * 0.24, s * 0.08);
@@ -579,6 +596,7 @@ export class Renderer {
 
   // ---------------------------------------------------------------- soldiers
   drawActor(a, game, ghost = false) {
+    if (a.type === 'dog') return this.drawDog(a, game);
     const ctx = this.ctx, P = this.P, ppu = this.ppu;
     const isP = a.kind === 'player', isA = a.kind === 'airman', E = a.kind === 'enemy';
     const pal = isP ? { body: '#5d6838', dark: '#3f4826', helm: '#4c5729', rim: '#3a4220' }
@@ -619,24 +637,32 @@ export class Renderer {
 
     // weapon + hands
     if (!sitting && !rolling) {
-      const gz = 0.88, gun = isP ? game.gun.id : E ? a.gun.snd : null;
+      const gz = 0.88, gun = isP ? game.gun.id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
       if (gun) {
-        const len = gun === 'garand' || gun === 'kar' ? 0.85 : gun === 'mg42' ? 0.95 : gun === 'pistol' ? 0.45 : 0.68;
+        const len = lk.len;
         const [g0x, g0y, gf] = P(a.x + ca * 0.05 + sa * 0.08, a.y + sa * 0.05 - ca * 0.08, gz);
         const [g1x, g1y] = P(a.x + ca * len + sa * 0.08, a.y + sa * len - ca * 0.08, gz);
         ctx.lineCap = 'round';
-        ctx.strokeStyle = gun === 'garand' || gun === 'kar' ? '#5a3d22' : '#2a2a2a';
-        ctx.lineWidth = ppu * gf * (gun === 'mg42' ? 0.11 : 0.08);
+        ctx.strokeStyle = lk.wood ? '#5a3d22' : '#2a2a2a';
+        ctx.lineWidth = ppu * gf * (lk.w || 0.08);
         ctx.beginPath(); ctx.moveTo(g0x, g0y); ctx.lineTo(g1x, g1y); ctx.stroke();
         ctx.strokeStyle = '#1d1d1d'; ctx.lineWidth = ppu * gf * 0.045;
         const [m0x, m0y] = P(a.x + ca * len * 0.55 + sa * 0.08, a.y + sa * len * 0.55 - ca * 0.08, gz);
         ctx.beginPath(); ctx.moveTo(m0x, m0y); ctx.lineTo(g1x, g1y); ctx.stroke();
-        if (gun === 'smg') { // Thompson drum/stick mag
+        if (lk.drum) { // Thompson drum
           const [qx, qy] = P(a.x + ca * 0.35 + sa * 0.02, a.y + sa * 0.35 - ca * 0.02, gz); ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(qx, qy, ppu * gf * 0.06, 0, 7); ctx.fill();
+        }
+        if (lk.supp) { // fat suppressor
+          const [sx0, sy0] = P(a.x + ca * len * 0.62 + sa * 0.08, a.y + sa * len * 0.62 - ca * 0.08, gz);
+          ctx.strokeStyle = '#3a3a3a'; ctx.lineWidth = ppu * gf * 0.11; ctx.beginPath(); ctx.moveTo(sx0, sy0); ctx.lineTo(g1x, g1y); ctx.stroke();
+        }
+        if (lk.scope) {
+          const [s0x, s0y] = P(a.x + ca * 0.3 + sa * 0.08, a.y + sa * 0.3 - ca * 0.08, gz + 0.05), [s1x, s1y] = P(a.x + ca * 0.55 + sa * 0.08, a.y + sa * 0.55 - ca * 0.08, gz + 0.05);
+          ctx.strokeStyle = '#111'; ctx.lineWidth = ppu * gf * 0.06; ctx.beginPath(); ctx.moveTo(s0x, s0y); ctx.lineTo(s1x, s1y); ctx.stroke();
         }
         // hands
         ctx.fillStyle = '#c89a78';
-        for (const k of [0.22, gun === 'pistol' ? 0.3 : 0.48]) {
+        for (const k of [0.22, lk.pistol ? 0.3 : 0.48]) {
           const [hx, hy] = P(a.x + ca * k + sa * 0.08, a.y + sa * k - ca * 0.08, gz);
           ctx.beginPath(); ctx.arc(hx, hy, ppu * gf * 0.055, 0, 7); ctx.fill();
         }
@@ -697,6 +723,42 @@ export class Renderer {
       ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(bx2 - w / 2, by2, w, ppu * 0.07);
       ctx.fillStyle = '#6fc7ff'; ctx.fillRect(bx2 - w / 2, by2, w * Math.max(0, a.hp / a.maxHp), ppu * 0.07);
     }
+  }
+
+  drawDog(a, game) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, ang = a.angle, ca = Math.cos(ang), sa = Math.sin(ang);
+    const [sx, sy, sf] = P(a.x + 0.1, a.y + 0.08);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(sx, sy, ppu * sf * 0.42, ppu * sf * 0.22, ang, 0, 7); ctx.fill();
+    const moving = Math.hypot(a.vx || 0, a.vy || 0) > 0.2, sw = moving ? Math.sin(a.walk * 3) * 0.1 : 0;
+    // legs
+    ctx.fillStyle = '#2b2118';
+    for (const [fx, side, ph] of [[0.22, 1, 1], [0.22, -1, -1], [-0.2, 1, -1], [-0.2, -1, 1]]) {
+      const lx = a.x + ca * (fx + sw * ph) - sa * 0.1 * side, ly = a.y + sa * (fx + sw * ph) + ca * 0.1 * side;
+      const [px, py, f] = P(lx, ly, 0.12); ctx.beginPath(); ctx.arc(px, py, ppu * f * 0.05, 0, 7); ctx.fill();
+    }
+    // tail
+    const wag = Math.sin(performance.now() / (a.state === 'alert' ? 60 : 160)) * 0.5;
+    const [t0x, t0y] = P(a.x - ca * 0.28, a.y - sa * 0.28, 0.45), [t1x, t1y] = P(a.x - Math.cos(ang + wag) * 0.55, a.y - Math.sin(ang + wag) * 0.55, 0.5);
+    ctx.strokeStyle = '#3a2a1a'; ctx.lineWidth = ppu * 0.06; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(t0x, t0y); ctx.lineTo(t1x, t1y); ctx.stroke();
+    // body: tan shepherd with a black saddle
+    const [bx, by, bf] = P(a.x, a.y, 0.45), s = ppu * bf;
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(ang);
+    ctx.fillStyle = a.flash > 0 ? '#fff' : '#a77a45'; ctx.beginPath(); ctx.ellipse(0, 0, s * 0.4, s * 0.19, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#2b2118'; ctx.beginPath(); ctx.ellipse(-s * 0.06, 0, s * 0.22, s * 0.14, 0, 0, 7); ctx.fill();
+    ctx.restore();
+    // head, snout, ears
+    const [hx, hy, hf] = P(a.x + ca * 0.36, a.y + sa * 0.36, 0.55), hs = ppu * hf;
+    ctx.fillStyle = a.flash > 0 ? '#fff' : '#9c7040'; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.15, 0, 7); ctx.fill();
+    const [nx, ny] = P(a.x + ca * 0.5, a.y + sa * 0.5, 0.52); ctx.fillStyle = '#2b2118'; ctx.beginPath(); ctx.arc(nx, ny, hs * 0.06, 0, 7); ctx.fill();
+    for (const side of [-1, 1]) {
+      const [ex, ey] = P(a.x + ca * 0.3 - sa * 0.09 * side, a.y + sa * 0.3 + ca * 0.09 * side, 0.66);
+      ctx.fillStyle = '#2b2118'; ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - ca * hs * 0.1, ey - sa * hs * 0.1); ctx.lineTo(ex + sa * hs * 0.06 * side, ey - ca * hs * 0.06 * side); ctx.fill();
+    }
+    if (a.scared) return;
+    const [ix, iy] = P(a.x, a.y, 1.4);
+    ctx.textAlign = 'center'; ctx.font = `900 ${Math.round(ppu * 0.42)}px system-ui,sans-serif`;
+    if (a.state === 'idle' && a.aware > 0.3) { ctx.fillStyle = `rgba(255,220,90,${Math.min(1, a.aware)})`; ctx.fillText('?', ix, iy); }
+    else if (a.state === 'alert' && game.t - (a.alertT || -9) < 1.2) { ctx.fillStyle = '#ff4a3a'; ctx.fillText('!', ix, iy); }
   }
 
   drawBody(a) {
@@ -770,9 +832,9 @@ export class Renderer {
 
     // aim line + reticle (stretches and turns gold as the shot steadies)
     if (Pl.alive && ui.aiming && !Pl.cook) {
-      const ping = game.gun.id === 'garand', st = Pl.steady || 0, full = ping && st >= 1;
+      const GW = game.weapon, ping = !!GW.steady, st = Pl.steady || 0, full = GW.steady >= 1 && st >= 1;
       const ca = Math.cos(Pl.angle), sa = Math.sin(Pl.angle);
-      let len = 4 + st * (ping ? 9 : 2);
+      let len = 4 + st * (GW.scope ? 16 : ping ? 9 : 2);
       for (let k = 0.5; k < len; k += 0.25) if (game.level.opaque(Math.floor(Pl.x + ca * k), Math.floor(Pl.y + sa * k))) { len = k; break; }
       const [rx, ry] = P(Pl.x + ca * len, Pl.y + sa * len, 0.85);
       ctx.strokeStyle = full ? 'rgba(255,214,110,0.75)' : `rgba(255,255,230,${0.22 + st * 0.25})`;
@@ -823,24 +885,42 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(px, py - ppu * 0.9, W2 * 0.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - Pl.reload / 2)); ctx.stroke();
     }
 
-    // objective marker
+    // objective marker: the green escape-route arrow from the icon art
     const obj = ui.objective;
-    if (obj) {
-      const [ox, oy] = P(obj.x, obj.y, 2.2);
+    if (obj && Pl.alive) {
+      const t = performance.now() / 1000, G = '120,255,90';
+      const [ox, oy] = P(obj.x, obj.y, 0.3);
       const m = 40 * d, on = ox > m && ox < W - m && oy > m && oy < H - m;
-      ctx.fillStyle = '#ffd36e';
-      if (on) {
-        const b = Math.sin(performance.now() / 180) * 5 * d;
-        ctx.beginPath(); ctx.moveTo(ox - 9 * d, oy - 12 * d + b); ctx.lineTo(ox + 9 * d, oy - 12 * d + b); ctx.lineTo(ox, oy + b); ctx.fill();
-      } else {
-        const a = Math.atan2(oy - H / 2, ox - W / 2);
-        const ex = Math.max(m, Math.min(W - m, W / 2 + Math.cos(a) * W)), ey = Math.max(m + 30 * d, Math.min(H - m, H / 2 + Math.sin(a) * H));
-        ctx.save(); ctx.translate(ex, ey); ctx.rotate(a);
-        ctx.beginPath(); ctx.moveTo(16 * d, 0); ctx.lineTo(-8 * d, -11 * d); ctx.lineTo(-3 * d, 0); ctx.lineTo(-8 * d, 11 * d); ctx.closePath(); ctx.fill();
-        ctx.restore();
-        ctx.font = `700 ${Math.round(11 * d)}px system-ui,sans-serif`;
-        ctx.fillText(`${Math.round(Math.hypot(obj.x - Pl.x, obj.y - Pl.y) * 2)}m`, ex - Math.cos(a) * 22 * d, ey - Math.sin(a) * 22 * d + 4 * d);
+      const dirA = Math.atan2(obj.y - Pl.y, obj.x - Pl.x), dist2 = Math.hypot(obj.x - Pl.x, obj.y - Pl.y);
+      ctx.globalCompositeOperation = 'lighter';
+      // dashed trail of glowing squares leading away from you toward the goal
+      if (dist2 > 2.5) for (let i = 0; i < 4; i++) {
+        const k = 1.1 + i * 0.55 + ((t * 1.4) % 0.55), [qx, qy] = P(Pl.x + Math.cos(dirA) * k, Pl.y + Math.sin(dirA) * k, 0.05);
+        const sz = ppu * 0.13, al = 0.45 - i * 0.08;
+        ctx.save(); ctx.translate(qx, qy); ctx.rotate(dirA + Math.PI / 4);
+        ctx.fillStyle = `rgba(${G},${al})`; ctx.fillRect(-sz / 2, -sz / 2, sz, sz); ctx.restore();
       }
+      const arrow = (x, y, a, sc) => {
+        ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(sc, sc);
+        ctx.shadowColor = `rgba(${G},0.9)`; ctx.shadowBlur = 14;
+        ctx.fillStyle = `rgba(${G},0.85)`;
+        ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-2, -16); ctx.lineTo(-2, -7); ctx.lineTo(-16, -7); ctx.lineTo(-16, 7); ctx.lineTo(-2, 7); ctx.lineTo(-2, 16); ctx.closePath(); ctx.fill();
+        ctx.restore();
+      };
+      if (on) {
+        const b2 = Math.sin(t * 5) * 4 * d;
+        arrow(ox, oy - 34 * d + b2, Math.PI / 2, d * 0.9);
+        ctx.strokeStyle = `rgba(${G},${0.4 + Math.sin(t * 4) * 0.2})`; ctx.lineWidth = 3 * d;
+        ctx.beginPath(); ctx.ellipse(ox, oy + 6 * d, ppu * 0.6, ppu * 0.35, 0, 0, 7); ctx.stroke();
+      } else {
+        const a2 = Math.atan2(oy - H / 2, ox - W / 2);
+        const ex = Math.max(m, Math.min(W - m, W / 2 + Math.cos(a2) * W)), ey = Math.max(m + 75 * d, Math.min(H - m - 20 * d, H / 2 + Math.sin(a2) * H));
+        arrow(ex, ey, a2, d);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#b8ff9a'; ctx.font = `800 ${Math.round(11 * d)}px system-ui,sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText(`${Math.round(dist2 * 2)}m`, ex - Math.cos(a2) * 30 * d, ey - Math.sin(a2) * 30 * d + 4 * d);
+      }
+      ctx.globalCompositeOperation = 'source-over';
     }
 
     // virtual sticks
@@ -850,7 +930,7 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(ox, oy, R, 0, 7); ctx.stroke();
       if (s.side === 'aim') {
         ctx.strokeStyle = 'rgba(255,190,120,0.35)'; ctx.setLineDash([5 * d, 5 * d]);
-        ctx.beginPath(); ctx.arc(ox, oy, R * FIRE_RING, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(ox, oy, R * (ui.ring || 0.58), 0, 7); ctx.stroke(); ctx.setLineDash([]);
       }
       let kx = s.x - s.ox, ky = s.y - s.oy; const l = Math.hypot(kx, ky), mx = ui.R;
       if (l > mx) { kx = kx / l * mx; ky = ky / l * mx; }

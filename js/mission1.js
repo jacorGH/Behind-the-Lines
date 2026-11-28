@@ -2,7 +2,7 @@
 // Tiles:  . grass  , road  : cobbles  = dock  X extraction dock  w water
 //         # building  H hedgerow  T tree  R ruins  s sandbags  c crates
 // Spawns: P player  A airman (rescue)  F airman already with you  E rifleman  V patrolling rifleman
-//         U MP40 trooper  M MG42 nest  S searchlight tower
+//         U MP40 trooper  M MG42 nest  S searchlight tower  D guard dog
 //         O officer  B fuel barrel  h medkit  a ammo  g grenades
 export const MISSION1 = {
   id: 'm1',
@@ -50,7 +50,7 @@ export const MISSION1 = {
     'T..............T.H.,,T......::s:M:s::.......sss..ssss.wwwwww',
     'T.......h........H.,,.#####.:::sss:::.#####...........wwwwww',
     'T.T........A..U....,,.#####.:::::::::.#####..B..E...c.wwwwww',
-    'T..................,,.#####.:E:::::::.#####........cc.wwwwww',
+    'T..................,,.#####.:E:::::::.#####....D...cc.wwwwww',
     'T....c.............,,a#####.:::::::::.#####...U.......wwwwww',
     'T......V.....cc..H.,,.#####.:::RRR:::.#####.....T.....wwwwww',
     'T.........B...c..H.,,.#####.:::RRR:::.................wwwwww',

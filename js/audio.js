@@ -89,6 +89,16 @@ const SFX = {
       o.connect(g); g.connect(d); o.start(s); lfo.start(s); o.stop(s + 0.4); lfo.stop(s + 0.4);
     }
   },
+  grease(d, t) { noise(d, t, 0.1, 2200, 400, 0.85); tone(d, t, 0.08, 130, 50, 0.7); },
+  bar(d, t) { noise(d, t, 0.16, 3600, 300, 1); tone(d, t, 0.1, 120, 40, 0.9); },
+  shotgun(d, t) { noise(d, t, 0.35, 2800, 150, 1); tone(d, t, 0.18, 100, 30, 1); setTimeout(() => { if (ctx) { const g = out(0.6); g && noise(g, ctx.currentTime, 0.05, 1800, 900, 0.6, 'bandpass', 2); g && noise(g, ctx.currentTime + 0.12, 0.06, 1400, 700, 0.7, 'bandpass', 2); } }, 420); },
+  silenced(d, t) { noise(d, t, 0.05, 1200, 400, 0.35); tone(d, t, 0.03, 300, 120, 0.2); },
+  welrod(d, t) { noise(d, t, 0.06, 900, 300, 0.25); noise(d, t + 0.01, 0.02, 4000, 3000, 0.15, 'bandpass', 3); },
+  bolt(d, t) { noise(d, t, 0.05, 3000, 1500, 0.6, 'bandpass', 2); noise(d, t + 0.18, 0.06, 2200, 1100, 0.7, 'bandpass', 2); },
+  bark(d, t) { for (const o of [0, 0.22]) { noise(d, t + o, 0.12, 900, 350, 0.9, 'bandpass', 3); tone(d, t + o, 0.1, 420, 260, 0.35, 'sawtooth'); } },
+  yelp(d, t) { tone(d, t, 0.25, 1400, 700, 0.3, 'sawtooth'); tone(d, t + 0.28, 0.25, 1300, 650, 0.22, 'sawtooth'); },
+  growl(d, t) { noise(d, t, 0.6, 260, 180, 0.4, 'bandpass', 4); tone(d, t, 0.6, 85, 75, 0.25, 'sawtooth'); },
+  bite(d, t) { noise(d, t, 0.08, 1500, 400, 0.8); tone(d, t, 0.06, 200, 90, 0.5, 'square'); },
   type(d, t) { noise(d, t, 0.025, 4200 + Math.random() * 1500, 2500, 0.5, 'bandpass', 2.5); tone(d, t, 0.02, 180, 120, 0.15, 'square'); },
   bell(d, t) { tone(d, t, 0.7, 2350, 2300, 0.18); tone(d, t, 0.4, 4700, 4650, 0.05); },
   stamp(d, t) { noise(d, t, 0.12, 500, 120, 0.9); tone(d, t, 0.1, 90, 50, 0.6); },

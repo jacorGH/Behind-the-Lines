@@ -20,7 +20,7 @@ export const TILES = {
 };
 // P player, A held airman, F airman already with you, E rifleman, V patrolling rifleman,
 // U MP40 trooper, M MG42, O officer, S searchlight tower, B barrel, h/a/g pickups
-const SPAWN_CHARS = 'PAFEVUMOSBhag';
+const SPAWN_CHARS = 'PAFEVUMOSDBhag';
 
 export class Level {
   constructor(def) {

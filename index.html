@@ -8,6 +8,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="theme-color" content="#1b1f14">
   <title>Behind the Lines — Tech Demo</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-title" content="Behind the Lines">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -30,6 +34,7 @@
       <button data-act="grenade" id="btn-nade" class="b-big">NADE<span id="nade-count">3</span></button>
       <button data-act="roll" class="b-big">DIVE</button>
     </div>
+    <button data-act="take" id="btn-take">TAKE</button>
     <button data-act="takedown" id="btn-td">🗡<br>TAKEDOWN</button>
     <div id="toast"></div>
   </div>
@@ -64,7 +69,7 @@
 
   <div id="briefing" class="menu brief">
     <div class="brief-wrap">
-      <div class="map-pane"><canvas id="map"></canvas><div class="map-cap">ESCAPE ROUTE — THE COMET LINE</div></div>
+      <div class="map-pane"><canvas id="map"></canvas><div class="map-cap">ESCAPE ROUTE — THE COMET LINE</div><div id="loadout"></div></div>
       <div class="paper" id="paper">
         <div class="skip-hint">TAP TO SKIP</div>
         <div class="stamp">TOP SECRET</div>

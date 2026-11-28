@@ -2,21 +2,37 @@
 import { Level } from './level.js';
 import { sfx, listener } from './audio.js';
 
+// Player weapons. semi = one shot per trigger pull (bigger fire ring, flick to fire);
+// steady = max steadiness bonus (1 = full crit shot); crit = damage multiplier for a full steady shot.
 export const WEAPONS = {
-  thompson: { name: 'Thompson', rof: 11, mag: 30, reserve: 150, maxReserve: 240, dmg: 24, spread: 0.06, speed: 42, range: 15, reload: 1.7, snd: 'smg', noise: 10 },
-  garand:   { name: 'M1 Garand', rof: 3.8, mag: 8, reserve: 64, maxReserve: 96, dmg: 70, spread: 0.012, speed: 60, range: 22, reload: 1.9, snd: 'rifle', noise: 13, ping: true, emptyOnly: true },
+  thompson:    { name: 'Thompson', slot: 1, rof: 11, mag: 30, reserve: 150, dmg: 24, spread: 0.06, speed: 42, range: 15, reload: 1.7, snd: 'smg', noise: 10, bloom: 0.05, desc: 'Fast and loose. Clears rooms.' },
+  grease:      { name: 'M3 Grease Gun', slot: 1, rof: 7.5, mag: 30, reserve: 150, dmg: 27, spread: 0.042, speed: 40, range: 14, reload: 2.0, snd: 'grease', noise: 9, bloom: 0.03, desc: 'Slow, steady, easy to control.' },
+  bar:         { name: 'BAR', slot: 1, rof: 8, mag: 20, reserve: 120, dmg: 42, spread: 0.045, speed: 55, range: 20, reload: 2.6, snd: 'bar', noise: 14, bloom: 0.12, moveMul: 0.82, desc: 'Heavy hitter. Kicks hard, slows you.' },
+  shotgun:     { name: 'Trench Gun', slot: 1, semi: true, rof: 1.5, mag: 5, reserve: 30, dmg: 16, pellets: 7, spread: 0.17, speed: 38, range: 8, reload: 2.4, snd: 'shotgun', noise: 12, desc: 'Pump action. Brutal up close.' },
+  garand:      { name: 'M1 Garand', slot: 2, semi: true, steady: 1, crit: 2.4, rof: 3.8, mag: 8, reserve: 64, dmg: 70, spread: 0.012, speed: 60, range: 22, reload: 1.9, snd: 'rifle', noise: 13, ping: true, emptyOnly: true, desc: 'Steady + flick = one-shot kill. Ping!' },
+  springfield: { name: 'Springfield (scoped)', slot: 2, semi: true, steady: 1, crit: 1.8, scope: true, rof: 1.0, mag: 5, reserve: 40, dmg: 110, spread: 0.006, speed: 75, range: 32, reload: 2.8, snd: 'rifle', bolt: true, noise: 13, desc: 'Bolt sniper. Steady to zoom out.' },
+  sten:        { name: 'Sten Mk II(S)', slot: 2, rof: 9, mag: 32, reserve: 160, dmg: 20, spread: 0.07, speed: 38, range: 12, reload: 1.8, snd: 'silenced', noise: 2.5, silent: true, bloom: 0.04, desc: 'Suppressed SMG. Guards barely hear it.' },
+  welrod:      { name: 'Welrod', slot: 2, semi: true, steady: 0.6, rof: 0.9, mag: 8, reserve: 32, dmg: 90, spread: 0.02, speed: 40, range: 10, reload: 2.2, snd: 'welrod', bolt: true, noise: 0.8, silent: true, desc: 'Near-silent pistol. One shot, work the bolt.' },
+  mp40p:       { name: 'MP40', slot: 0, rof: 9, mag: 32, reserve: 64, dmg: 21, spread: 0.08, speed: 40, range: 12, reload: 1.9, snd: 'mp40', noise: 9, bloom: 0.04, desc: 'Taken from the enemy.' },
+  kar98p:      { name: 'Kar98k', slot: 0, semi: true, steady: 1, crit: 1.8, rof: 1.1, mag: 5, reserve: 25, dmg: 85, spread: 0.014, speed: 60, range: 22, reload: 2.4, snd: 'kar', bolt: true, noise: 13, desc: 'Taken from the enemy.' },
+  // enemy weapons
   kar98:    { rof: 0.8, dmg: 15, spread: 0.07, speed: 46, range: 16, snd: 'kar' },
   mp40:     { rof: 9, dmg: 7, spread: 0.11, speed: 40, range: 12, snd: 'mp40' },
   mg42:     { rof: 19, dmg: 6, spread: 0.09, speed: 52, range: 16, snd: 'mg42' },
   luger:    { rof: 2, dmg: 10, spread: 0.09, speed: 40, range: 11, snd: 'pistol' },
 };
+for (const W of Object.values(WEAPONS)) if (W.name) { W.maxReserve = Math.round(W.reserve * 1.6); W.ring = W.semi ? 0.8 : 0.58; }
+export const LOADOUT = { primary: ['thompson', 'grease', 'bar', 'shotgun'], secondary: ['garand', 'springfield', 'sten', 'welrod'] };
+const DROPS = { rifle: 'kar98p', smg: 'mp40p' };
 
 const ENEMY = {
   rifle:   { hp: 60, gun: 'kar98', speed: 2.4, vision: 11, hold: 9, turn: 6 },
   smg:     { hp: 65, gun: 'mp40', speed: 2.9, vision: 10, hold: 5.5, turn: 6 },
   mg:      { hp: 95, gun: 'mg42', speed: 0, vision: 14, hold: 99, turn: 1.7 },
   officer: { hp: 60, gun: 'luger', speed: 2.6, vision: 11, hold: 8, turn: 6 },
+  dog:     { hp: 40, gun: null, speed: 5.2, vision: 7, hold: 0, turn: 9 },
 };
+const DOG_BARKS = ['WUFF!', 'WUFF WUFF!', 'GRRR...'];
 export const FUSE = 3.0;          // player grenade fuse — starts when the pin is pulled
 const SHOUTS = ['Alarm!', 'Achtung!', 'Da drüben!', 'Amerikaner!', 'Feuer!'];
 const THANKS = ["Thanks, Yank!", "Get us outta here!", "Right behind you!", "About time!"];
@@ -28,8 +44,8 @@ export const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Game {
-  constructor(def, hooks) {
-    this.def = def;
+  constructor(def, hooks, loadout = ['thompson', 'garand']) {
+    this.def = def; this.loadout = loadout;
     this.level = new Level(def);
     this.hooks = hooks;
     this.t = 0;
@@ -65,7 +81,7 @@ export class Game {
       case 'P':
         this.player = Object.assign(base, {
           kind: 'player', team: 0, hp: 100, maxHp: 100, angle: -Math.PI / 2,
-          guns: [{ id: 'thompson', mag: 30, reserve: WEAPONS.thompson.reserve }, { id: 'garand', mag: 8, reserve: WEAPONS.garand.reserve }],
+          guns: this.loadout.map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), bloom: 0,
           wi: 0, fireCd: 0, reload: 0, grenades: 3, rollT: 0, rollCd: 0, rdx: 0, rdy: 0, lastHurt: -10,
         });
         this.actors.push(this.player); break;
@@ -83,18 +99,19 @@ export class Game {
           range: 10, half: 0.24, hp: 3, on: true, lock: 0, spotT: 0 });
         break;
       }
-      case 'E': case 'V': case 'U': case 'M': case 'O': {
-        const type = { E: 'rifle', V: 'rifle', U: 'smg', M: 'mg', O: 'officer' }[s.c];
+      case 'E': case 'V': case 'U': case 'M': case 'O': case 'D': {
+        const type = { E: 'rifle', V: 'rifle', U: 'smg', M: 'mg', O: 'officer', D: 'dog' }[s.c];
         const st = ENEMY[type];
         const e = Object.assign(base, {
           kind: 'enemy', type, team: 1, hp: st.hp, maxHp: st.hp, st, gun: WEAPONS[st.gun],
           state: 'idle', aware: 0, fireCd: 0, burst: 0, reactT: 0, strafeT: 0, strafeDir: 0,
-          tgt: null, retargetT: 0, lostT: 0, fleeT: 0, flee: null, alertDelay: -1,
+          tgt: null, retargetT: 0, fade: 1, r: type === 'dog' ? 0.26 : 0.32, lostT: 0, fleeT: 0, flee: null, alertDelay: -1,
           look0: base.angle, seed: Math.random() * 10, nades: type === 'rifle' && Math.random() < 0.4 ? 1 : 0,
           wander: null, wanderT: rand(2, 6),
         });
         if (type === 'mg') { e.angle = e.look0 = this.def.mgDir ?? Math.PI / 2; }
         if (s.c === 'V') this.setupPatrol(e);
+        if (type === 'dog') { e.home = { x: s.x, y: s.y }; e.biteCd = 0; e.barkT = 0; }
         this.actors.push(e); break;
       }
       case 'B': this.barrels.push({ x: s.x, y: s.y, r: 0.34, hp: 25, alive: true }); break;
@@ -103,6 +120,7 @@ export class Game {
   }
 
   get gun() { return this.player.guns[this.player.wi]; }
+  get weapon() { return WEAPONS[this.gun.id]; }
 
   // ------------------------------------------------------------------ main update
   update(dt, inp) {
@@ -138,12 +156,16 @@ export class Game {
     let tx, ty;
     if (P.cook && P.cook.target) { tx = (P.x * 2 + P.cook.target.x) / 3; ty = (P.y * 2 + P.cook.target.y) / 3; }
     else {
-      const lead = inp.aiming ? 2.0 + (P.steady || 0) * (WEAPONS[this.gun.id].ping ? 1.8 : 0.4) : 1.0;
+      const GW = WEAPONS[this.gun.id];
+      const lead = inp.aiming ? 2.0 + (P.steady || 0) * (GW.scope ? 3.6 : GW.steady ? 1.8 : 0.4) : 1.0;
       tx = P.x + Math.cos(P.angle) * lead; ty = P.y + Math.sin(P.angle) * lead * 0.65; // screens are wider than tall
     }
     const k = 1 - Math.exp(-5 * dt);
     this.cam.x += (tx - this.cam.x) * k; this.cam.y += (ty - this.cam.y) * k;
     this.cam.shake = Math.max(0, this.cam.shake - dt * 1.8);
+    // scoped rifles pull the camera out while you steady the shot
+    const zt = WEAPONS[this.gun.id].scope && inp.aiming ? 1 - 0.3 * (P.steady || 0) : 1;
+    this.cam.zoom = (this.cam.zoom || 1) + (zt - (this.cam.zoom || 1)) * Math.min(1, dt * 4);
     listener.x = P.x; listener.y = P.y;
     this.checkEnd();
   }
@@ -191,15 +213,17 @@ export class Game {
 
     // steady aim: hold the aim stick inside the inner ring (or right mouse) without firing.
     // The Garand settles into a precise, high-damage shot; the Thompson tightens a little.
-    if ((inp.steadyAim || (W0.ping && inp.aiming)) && !(inp.firing && !W0.ping) && P.reload <= 0 && !P.cook) {
-      const rate = (mlen > 0.3 ? 0.45 : 1) / (W0.ping ? 0.75 : 0.5);
-      P.steady = Math.min(W0.ping ? 1 : 0.6, (P.steady || 0) + dt * rate);
+    if ((inp.steadyAim || (W0.semi && inp.aiming)) && !(inp.firing && !W0.semi) && P.reload <= 0 && !P.cook) {
+      const rate = (mlen > 0.3 ? 0.45 : 1) / (W0.steady ? 0.75 : 0.5);
+      P.steady = Math.min(W0.steady || 0.5, (P.steady || 0) + dt * rate);
     } else if (!inp.firing) P.steady = Math.max(0, (P.steady || 0) - dt * 3);
 
     // silent takedown from behind
     P.tdT = Math.max(0, (P.tdT || 0) - dt);
     this.tdTarget = P.rollT <= 0 && !P.cook ? this.findTakedown() : null;
     if (acts.has('takedown') && this.tdTarget) this.takedown(this.tdTarget);
+    this.takeTarget = this.tdTarget ? null : this.findTakeable();
+    if (acts.has('take') && this.takeTarget) this.takeWeapon(this.takeTarget);
 
     // dive / roll
     P.rollCd -= dt;
@@ -214,7 +238,7 @@ export class Game {
       if (t) { const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy); if (d > 0.55) { vx = dx / d * 5; vy = dy / d * 5; } }
     } else if (P.rollT > 0) { P.rollT -= dt; vx = P.rdx * 8.5; vy = P.rdy * 8.5; }
     else {
-      const sp = 4.4 * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
+      const sp = 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
       vx = inp.mx * sp; vy = inp.my * sp;
     }
     const slow = L.slowAt(P.x, P.y); vx *= slow; vy *= slow;
@@ -240,16 +264,19 @@ export class Game {
     }
     // Thompson: hold to fire. Garand: semi-auto, one shot per pull (buffered briefly so a pull
     // during the bolt cycle still fires).
-    if (W.ping) { if (inp.fireEdge) P.trigger = 0.25; else P.trigger = Math.max(0, (P.trigger || 0) - dt); }
-    const pulling = W.ping ? P.trigger > 0 : inp.firing;
+    if (W.semi) { if (inp.fireEdge) P.trigger = 0.25; else P.trigger = Math.max(0, (P.trigger || 0) - dt); }
+    const pulling = W.semi ? P.trigger > 0 : inp.firing;
+    P.bloom = Math.max(0, P.bloom - dt * 2.2);
     if (pulling && P.rollT <= 0 && P.tdT <= 0 && !P.cook && P.reload <= 0 && P.fireCd <= 0) {
       P.trigger = 0;
       if (g.mag > 0) {
         g.mag--; P.fireCd = 1 / W.rof;
         const st = P.steady || 0;
-        const crit = W.ping && st >= 1;
-        this.fire(P, W, P.angle, (mlen > 0.2 ? 1.35 : 1) * (1 - st * (W.ping ? 1 : 0.6)), crit);
-        P.steady = W.ping ? 0 : st * 0.6;
+        const crit = W.steady >= 1 && st >= 1;
+        this.fire(P, W, P.angle, (mlen > 0.2 ? 1.35 : 1) * (1 - st * (W.steady ? 1 : 0.6)) * (1 + P.bloom * 6), crit);
+        P.bloom = Math.min(0.6, P.bloom + (W.bloom || 0));
+        P.steady = W.semi ? 0 : st * 0.6;
+        if (W.bolt && g.mag > 0) setTimeout(() => sfx('bolt', 0.6), 260);
         this.stats.shots++;
         if (g.mag === 0) {
           if (W.ping) { setTimeout(() => sfx('ping', 0.9), 60); this.ejectClip(P); }
@@ -302,7 +329,7 @@ export class Game {
     const P = this.player;
     let best = null, bd = 1.25;
     for (const e of this.actors) {
-      if (e.kind !== 'enemy' || !e.alive) continue;
+      if (e.kind !== 'enemy' || !e.alive || e.type === 'dog') continue;
       const d = dist(P, e); if (d > bd) continue;
       const fromE = Math.atan2(P.y - e.y, P.x - e.x);
       const behind = Math.abs(angDiff(e.angle, fromE)) > 1.75;
@@ -325,7 +352,7 @@ export class Game {
     this.decal('blood', e.x + Math.cos(P.angle) * 0.3, e.y + Math.sin(P.angle) * 0.3, 0.45);
     this.texts.push({ text: 'SILENT TAKEDOWN', x: e.x, y: e.y, z: 1.4, life: 1.1, max: 1.1, color: '#e8f5c8', rise: true });
     this.parts.push({ kind: 'slash', x: P.x, y: P.y, z: 0.9, a: P.angle, life: 0.22, max: 0.22, size: 0.9 });
-    if (Math.random() < 0.3) this.pickups.push({ type: 'a', x: e.x, y: e.y, alive: true, small: true, bob: 0 });
+    this.dropLoot(e);
     this.makeNoise(e.x, e.y, 1.5);
   }
 
@@ -341,20 +368,25 @@ export class Game {
   // ------------------------------------------------------------------ shooting
   fire(sh, W, angle, spreadMul = 1, crit = false) {
     const L = this.level;
-    const a = angle + (Math.random() * 2 - 1) * W.spread * spreadMul;
     const ca = Math.cos(angle), sa = Math.sin(angle);
     let mx = sh.x + ca * 0.62, my = sh.y + sa * 0.62;
     if (L.solid(Math.floor(mx), Math.floor(my))) { mx = sh.x; my = sh.y; }
-    this.bullets.push({ x: mx, y: my, px: mx, py: my, vx: Math.cos(a) * W.speed, vy: Math.sin(a) * W.speed,
-      dmg: W.dmg * (crit ? 2.4 : 1), team: sh.team, owner: sh, travel: 0, range: W.range * (crit ? 1.5 : 1), lowTile: -1, alive: true, crit });
+    for (let k = 0; k < (W.pellets || 1); k++) {
+      const a = angle + (Math.random() * 2 - 1) * W.spread * spreadMul;
+      const sp = W.speed * (W.pellets ? rand(0.85, 1.1) : 1);
+      this.bullets.push({ x: mx, y: my, px: mx, py: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        dmg: W.dmg * (crit ? (W.crit || 2) : 1), team: sh.team, owner: sh, travel: 0, range: W.range * (crit ? 1.5 : 1) * (W.pellets ? rand(0.8, 1.1) : 1), lowTile: -1, alive: true, crit });
+    }
     if (crit) this.lights.push({ x: mx, y: my, life: 0.1, max: 0.1, r: 4.5 });
     // muzzle flash + light + casing
-    this.lights.push({ x: mx, y: my, life: 0.06, max: 0.06, r: 3.2 });
-    this.parts.push({ kind: 'muzzle', x: mx, y: my, z: 0.85, a: angle, life: 0.05, max: 0.05, size: 0.5 });
+    if (!W.silent) {
+      this.lights.push({ x: mx, y: my, life: 0.06, max: 0.06, r: W.pellets ? 4 : 3.2 });
+      this.parts.push({ kind: 'muzzle', x: mx, y: my, z: 0.85, a: angle, life: 0.05, max: 0.05, size: W.pellets ? 0.7 : 0.5 });
+    } else this.dust(mx, my, 1, 0.85);
     if (Math.random() < 0.8) this.parts.push({ kind: 'casing', x: sh.x + Math.cos(angle + 1.6) * 0.2, y: sh.y + Math.sin(angle + 1.6) * 0.2, z: 0.8,
       vx: Math.cos(angle + 1.7) * rand(1.5, 3), vy: Math.sin(angle + 1.7) * rand(1.5, 3), vz: rand(1.5, 3), life: 1, max: 1, size: 0.06, a: rand(0, TAU) });
     sfx(W.snd, sh.kind === 'player' ? 0.75 : 0.9, sh.x, sh.y);
-    if (sh.kind === 'player') { this.makeNoise(sh.x, sh.y, W.noise); this.cam.shake = Math.max(this.cam.shake, W.ping ? 0.12 : 0.05); }
+    if (sh.kind === 'player') { this.makeNoise(sh.x, sh.y, W.noise); this.cam.shake = Math.max(this.cam.shake, W.silent ? 0.02 : W.semi ? 0.12 : W.bloom > 0.1 ? 0.09 : 0.05); }
     else this.makeNoise(sh.x, sh.y, 6);
   }
 
@@ -374,6 +406,7 @@ export class Game {
         for (const a of this.actors) {
           if (!a.alive || a.team === b.team || a === b.owner) continue;
           if (a.kind === 'airman' && a.state !== 'follow') continue;
+          if (a.scared) continue;
           if (a.kind === 'player' && a.rollT > 0) continue; // i-frames while diving
           const dx = a.x - b.x, dy = a.y - b.y, rr = a.r + 0.07;
           if (dx * dx + dy * dy < rr * rr) {
@@ -426,6 +459,13 @@ export class Game {
       }
       return;
     }
+    if (a.type === 'dog') {
+      a.hp -= dmg; a.flash = 0.15;
+      if (src && src.team === 0) { this.stats.hits++; this.hitMark = 0.12; }
+      if (a.hp <= 0 && !a.scared) this.scareDog(a);
+      else if (a.state !== 'alert') this.alert(a);
+      return;
+    }
     // enemy
     a.hp -= dmg;
     a.x += vx / sl * 0.08; a.y += vy / sl * 0.08; this.level.resolve(a);
@@ -436,9 +476,7 @@ export class Game {
       a.alive = false; this.stats.kills++; sfx('thud', 0.7, a.x, a.y);
       a.deadAngle = Math.atan2(vy, vx);
       this.decal('blood', a.x + vx / sl * 0.3, a.y + vy / sl * 0.3, 0.55);
-      const r = Math.random();
-      if (r < 0.3) this.pickups.push({ type: 'a', x: a.x, y: a.y, alive: true, small: true, bob: 0 });
-      else if (r < 0.38) this.pickups.push({ type: 'g', x: a.x, y: a.y, alive: true, small: true, bob: 0 });
+      this.dropLoot(a);
     }
   }
 
@@ -453,9 +491,10 @@ export class Game {
   alert(e) {
     if (e.state === 'alert' || !e.alive) return;
     e.state = 'alert'; e.aware = 1; e.reactT = rand(0.35, 0.7); e.alertT = this.t;
-    if (Math.random() < 0.35) this.say(e, SHOUTS[(Math.random() * SHOUTS.length) | 0], '#ffd27a');
+    if (e.type === 'dog') { this.bark(e); }
+    else if (Math.random() < 0.35) this.say(e, SHOUTS[(Math.random() * SHOUTS.length) | 0], '#ffd27a');
     if (e.type === 'officer') { sfx('whistle', 0.9, e.x, e.y); this.say(e, '*WHISTLE*', '#ffd27a'); }
-    const R = e.type === 'officer' ? 15 : 7;
+    const R = e.type === 'officer' ? 15 : e.type === 'dog' ? 10 : 7;
     for (const o of this.actors) {
       if (o.kind !== 'enemy' || !o.alive || o.state === 'alert' || o === e) continue;
       if (Math.hypot(o.x - e.x, o.y - e.y) < R) o.alertDelay = rand(0.4, 1.1);
@@ -464,6 +503,7 @@ export class Game {
 
   // ------------------------------------------------------------------ enemies
   updateEnemy(e, dt) {
+    if (e.type === 'dog') return this.updateDog(e, dt);
     const L = this.level, P = this.player, st = e.st;
     e.fireCd -= dt; e.reactT -= dt; e.retargetT -= dt;
     if (e.alertDelay > 0) { e.alertDelay -= dt; if (e.alertDelay <= 0) this.alert(e); }
@@ -581,6 +621,92 @@ export class Game {
       e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); this.pushBarrels(e);
       e.walk += spd * dt * 2.4;
     } else { e.vx = e.vy = 0; }
+  }
+
+  // ------------------------------------------------------------------ dogs
+  bark(e) {
+    if (this.t - (e.barkAt ?? -9) < 1.2) return;
+    e.barkAt = this.t; sfx('bark', 0.9, e.x, e.y);
+    this.say(e, DOG_BARKS[(Math.random() * DOG_BARKS.length) | 0], '#ffd27a');
+  }
+  scareDog(e) {
+    e.scared = true; e.scaredT = 0; e.fetch = null; sfx('yelp', 0.9, e.x, e.y);
+    for (const g of this.grenades) if (g.carrier === e) { g.carrier = null; g.z = 0.3; }
+    this.texts.push({ text: 'Yelp! (ran off)', x: e.x, y: e.y, z: 1.2, life: 1.2, max: 1.2, color: '#e8f5c8', rise: true });
+  }
+  dogMove(e, tx, ty, spd, dt) {
+    const L = this.level, dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy);
+    if (d < 0.05) { e.vx = e.vy = 0; return d; }
+    let mx = dx / d, my = dy / d;
+    if (!L.walkClear(e.x, e.y, tx, ty, e.r)) {
+      // toward the player we can use the shared flow field; otherwise slide along walls
+      const f = Math.hypot(tx - this.player.x, ty - this.player.y) < 1.5 ? L.flowDir(e.x, e.y) : null;
+      if (f) { mx = f.x; my = f.y; }
+    }
+    spd *= L.slowAt(e.x, e.y);
+    e.vx = mx * spd; e.vy = my * spd;
+    e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); this.pushBarrels(e);
+    e.angle += angDiff(e.angle, Math.atan2(my, mx)) * Math.min(1, dt * 12);
+    e.walk += spd * dt * 3;
+    return d;
+  }
+  updateDog(e, dt) {
+    const L = this.level, P = this.player;
+    e.flash = Math.max(0, e.flash - dt);
+    if (e.scared) { // runs off whimpering and leaves the map
+      e.scaredT += dt; e.fade = Math.max(0, 1 - e.scaredT / 2.5);
+      const ax = e.x - P.x, ay = e.y - P.y, al = Math.hypot(ax, ay) || 1;
+      this.dogMove(e, e.x + ax / al * 3, e.y + ay / al * 3, 6, dt);
+      if (e.scaredT > 2.5) { e.alive = false; e.hidden = true; e.found = true; }
+      return;
+    }
+    e.biteCd -= dt; e.runT = Math.max(0, (e.runT || 0) - dt);
+    if (e.runT > 0 && e.runFrom) { // just dropped a live grenade at someone's feet
+      const ax = e.x - e.runFrom.x, ay = e.y - e.runFrom.y, al = Math.hypot(ax, ay) || 1;
+      this.dogMove(e, e.x + ax / al * 3, e.y + ay / al * 3, 6, dt); return;
+    }
+    if (e.fetch) {
+      const g = e.fetch;
+      if (g.dead) { e.fetch = null; return; }
+      if (!g.carrier) {
+        if (this.dogMove(e, g.x, g.y, 6, dt) < 0.75 && g.z < 1.0 && Math.hypot(g.vx, g.vy) < 2) { g.carrier = e; this.say(e, '*proud panting*', '#e8f5c8'); }
+        return;
+      }
+      // bring it back to the handler
+      let h = null, hd = Infinity;
+      for (const o of this.actors) if (o.kind === 'enemy' && o.alive && o.type !== 'dog') { const d = Math.hypot(o.x - e.x, o.y - e.y); if (d < hd) { hd = d; h = o; } }
+      if (!h) { g.carrier = null; e.fetch = null; return; }
+      if (this.dogMove(e, h.x, h.y, 6, dt) < 0.9) {
+        g.carrier = null; g.x = h.x + rand(-0.2, 0.2); g.y = h.y + rand(-0.2, 0.2); g.z = 0; g.landed = true;
+        e.fetch = null; e.runT = 1.6; e.runFrom = { x: g.x, y: g.y };
+        this.say(h, 'Nein! NEIN! Böser Hund!', '#ff9a7a'); h.fleeT = 0.6; h.flee = { x: g.x, y: g.y };
+      }
+      return;
+    }
+    // nose: dogs smell you through walls up close and see you further out
+    const d = dist(e, P);
+    const smells = P.alive && (d < 2.6 || (d < 4.6 && L.los(e.x, e.y, P.x, P.y)));
+    const sees = P.alive && d < e.st.vision * (this.night ? 0.8 : 1) && Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.3 && L.los(e.x, e.y, P.x, P.y);
+    if (e.state === 'idle') {
+      if (smells || sees) e.aware += dt * (smells ? 2.6 : 1.4); else e.aware = Math.max(0, e.aware - dt * 0.3);
+      if (e.aware > 0.3) { e.angle += angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x)) * Math.min(1, dt * 5); if (Math.random() < dt * 1.5) { sfx('growl', 0.5, e.x, e.y); } }
+      if (e.aware >= 1) this.alert(e);
+      // sniff around the post
+      else if (e.aware < 0.3) {
+        e.wanderT = (e.wanderT || 0) - dt;
+        if (e.wanderT <= 0 || !e.wander) { e.wanderT = rand(2, 4); const a = rand(0, TAU), r = rand(0.5, 2); e.wander = { x: e.home.x + Math.cos(a) * r, y: e.home.y + Math.sin(a) * r }; }
+        if (L.walkClear(e.x, e.y, e.wander.x, e.wander.y, e.r)) { if (this.dogMove(e, e.wander.x, e.wander.y, 1.4, dt) < 0.2) e.wander = null; } else e.wander = null;
+      }
+      return;
+    }
+    // alert: chase and bite
+    if (!P.alive) return;
+    if (Math.random() < dt * 0.6) this.bark(e);
+    if (d > 0.7) this.dogMove(e, P.x, P.y, e.st.speed, dt);
+    else {
+      e.vx = e.vy = 0; e.angle = Math.atan2(P.y - e.y, P.x - e.x);
+      if (e.biteCd <= 0 && P.rollT <= 0) { e.biteCd = 0.8; sfx('bite', 0.8); this.damage(P, 11, e); }
+    }
   }
 
   // patrol: walk back and forth along the longest clear line from the spawn point
@@ -749,7 +875,19 @@ export class Game {
   updateGrenades(dt) {
     for (const g of this.grenades) {
       g.fuse -= dt;
+      if (g.carrier) { // in a dog's mouth
+        const c = g.carrier;
+        g.x = c.x + Math.cos(c.angle) * 0.32; g.y = c.y + Math.sin(c.angle) * 0.32; g.z = 0.35; g.vx = g.vy = g.vz = 0;
+        if (g.fuse <= 0) { g.dead = true; this.explode(g.x, g.y, 1); }
+        continue;
+      }
       const ev = this.stepGrenade(g, dt);
+      if (ev === 'land' && g.owner === this.player) {
+        // the nearest good boy goes for it
+        let dog = null, dd = 8;
+        for (const e of this.actors) if (e.type === 'dog' && e.alive && !e.scared && !e.fetch) { const d = Math.hypot(e.x - g.x, e.y - g.y); if (d < dd) { dd = d; dog = e; } }
+        if (dog) { dog.fetch = g; if (dog.state !== 'alert') this.alert(dog); }
+      }
       if (ev === 'bounce' || ev === 'land') sfx('bounce', 0.5, g.x, g.y);
       if (ev === 'land' && g.fuse > 0.6) {
         // nearby enemies dive away from it — cook it so they can't
@@ -788,6 +926,7 @@ export class Game {
     this.makeNoise(x, y, 16);
     for (const a of this.actors) {
       if (!a.alive || (a.kind === 'airman' && a.state !== 'follow')) continue;
+      if (a.type === 'dog') { if (Math.hypot(a.x - x, a.y - y) < R * 1.5 && !a.scared) this.scareDog(a); continue; }
       const d = Math.hypot(a.x - x, a.y - y);
       if (d < R && L.los(x, y, a.x, a.y)) {
         let dmg = 150 * Math.pow(1 - d / R, 0.8);
@@ -811,15 +950,45 @@ export class Game {
       if (p.type === 'h' && P.hp < P.maxHp) { P.hp = Math.min(P.maxHp, P.hp + 50); text = '+50 HEALTH'; }
       else if (p.type === 'g' && P.grenades < 5) { P.grenades = Math.min(5, P.grenades + (p.small ? 1 : 2)); text = p.small ? '+1 GRENADE' : '+2 GRENADES'; }
       else if (p.type === 'a') {
-        const [t, g] = P.guns, k = p.small ? 0.5 : 1;
-        if (t.reserve < WEAPONS.thompson.maxReserve || g.reserve < WEAPONS.garand.maxReserve) {
-          t.reserve = Math.min(WEAPONS.thompson.maxReserve, t.reserve + Math.round(60 * k));
-          g.reserve = Math.min(WEAPONS.garand.maxReserve, g.reserve + Math.round(24 * k));
+        const k = p.small ? 1 : 2;
+        if (P.guns.some(g => g.reserve < WEAPONS[g.id].maxReserve)) {
+          for (const g of P.guns) g.reserve = Math.min(WEAPONS[g.id].maxReserve, g.reserve + WEAPONS[g.id].mag * k);
           text = '+AMMO';
+        }
+      }
+      else if (p.type === 'w') { // a dropped weapon: same gun = ammo, different gun = offer a swap
+        const own = P.guns.find(g => g.id === p.gun);
+        if (own) {
+          if (own.reserve < WEAPONS[p.gun].maxReserve) { own.reserve = Math.min(WEAPONS[p.gun].maxReserve, own.reserve + WEAPONS[p.gun].mag); text = `+${WEAPONS[p.gun].name.toUpperCase()} AMMO`; }
         }
       }
       if (text) { p.alive = false; sfx('pickup', 0.7); this.texts.push({ text, x: p.x, y: p.y, z: 1.2, life: 1.2, max: 1.2, color: '#e8f5c8', rise: true }); }
     }
+  }
+
+  dropLoot(a) {
+    const r = Math.random(), gun = DROPS[a.type];
+    if (gun && r < 0.45) this.pickups.push({ type: 'w', gun, x: a.x + rand(-0.2, 0.2), y: a.y + rand(-0.2, 0.2), alive: true, bob: 0, a: rand(0, TAU) });
+    else if (r < 0.65) this.pickups.push({ type: 'a', x: a.x, y: a.y, alive: true, small: true, bob: 0 });
+    else if (r < 0.72) this.pickups.push({ type: 'g', x: a.x, y: a.y, alive: true, small: true, bob: 0 });
+  }
+
+  // weapon on the ground you can swap for (floating TAKE button)
+  findTakeable() {
+    const P = this.player; if (!P.alive) return null;
+    let best = null, bd = 0.9;
+    for (const p of this.pickups) {
+      if (!p.alive || p.type !== 'w' || P.guns.some(g => g.id === p.gun)) continue;
+      const d = Math.hypot(p.x - P.x, p.y - P.y); if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+  takeWeapon(p) {
+    const P = this.player, old = P.guns[P.wi];
+    this.pickups.push({ type: 'w', gun: old.id, x: P.x + rand(-0.3, 0.3), y: P.y + rand(-0.3, 0.3), alive: true, bob: 0, mag: old.mag, reserve: old.reserve, a: rand(0, TAU) });
+    P.guns[P.wi] = { id: p.gun, mag: p.mag ?? WEAPONS[p.gun].mag, reserve: p.reserve ?? Math.round(WEAPONS[p.gun].reserve * 0.5) };
+    p.alive = false; P.reload = 0; P.steady = 0; P.fireCd = 0.3;
+    sfx('reload', 0.7); this.hooks.message(`Picked up ${WEAPONS[p.gun].name}`, 1.2);
   }
 
   // ------------------------------------------------------------------ FX helpers

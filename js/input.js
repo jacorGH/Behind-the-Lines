@@ -14,6 +14,7 @@ export class Input {
     this.mouse = { x: 0, y: 0, down: false, rdown: false, used: false };
     this.nade = null;            // active grenade drag
     this.R = 58;                 // stick radius in CSS px
+    this.ring = FIRE_RING;       // fire ring for the current weapon (semi rifles use a wider one)
     this.trig = { hist: [], armed: true, peak: 0, prevM: 0, prevMouse: false }; // semi-auto trigger state
 
     el.addEventListener('pointerdown', e => this.down(e));
@@ -96,7 +97,7 @@ export class Input {
       const l = Math.hypot(x, y);
       if (l > 1) { x /= l; y /= l; }
       if (s.side === 'move') { this.move.x = x; this.move.y = y; }
-      else { this.aim.x = x; this.aim.y = y; this.aim.active = l > 0.18; this.aim.fire = l > FIRE_RING; }
+      else { this.aim.x = x; this.aim.y = y; this.aim.active = l > 0.18; this.aim.fire = l > this.ring; }
     }
   }
 
@@ -133,10 +134,10 @@ export class Input {
       for (const h of T.hist) if (h.m < low.m) low = h;
       const turn = Math.abs(Math.atan2(Math.sin(a - low.a), Math.cos(a - low.a)));
       if (T.armed) {
-        const crossed = m > FIRE_RING && T.prevM <= FIRE_RING;
-        const flick = m - low.m > 0.16 && turn < 0.45 && m > 0.3;
+        const crossed = m > this.ring && T.prevM <= this.ring;
+        const flick = m - low.m > 0.24 && turn < 0.4 && m > 0.45 && now - (T.lastFire || 0) > 180;
         if (crossed || flick) {
-          fireEdge = true; T.armed = false; T.peak = m; T.hist = [];
+          fireEdge = true; T.armed = false; T.peak = m; T.hist = []; T.lastFire = now;
           // shoot where you were aiming before the flick, not where the thumb slid to
           ax = Math.cos(low.a); ay = Math.sin(low.a);
         }

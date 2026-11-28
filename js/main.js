@@ -1,4 +1,4 @@
-import { Game, WEAPONS } from './game.js';
+import { Game, WEAPONS, LOADOUT } from './game.js';
 import { Renderer } from './render.js';
 import { Input } from './input.js';
 import { initAudio, sfx } from './audio.js';
@@ -8,6 +8,8 @@ import { Briefing, dossierLines } from './briefing.js';
 
 const MISSIONS = [MISSION1, MISSION2];
 let mi = 0;
+let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return l; } catch { } return ['thompson', 'garand']; })();
+const saveLoadout = () => { try { localStorage.setItem('btl-loadout', JSON.stringify(loadout)); } catch { } };
 const loadProgress = () => { try { return JSON.parse(localStorage.getItem('btl-progress') || '{}'); } catch { return {}; } };
 const saveProgress = (p) => { try { localStorage.setItem('btl-progress', JSON.stringify(p)); } catch { } };
 
@@ -31,7 +33,7 @@ function screen(id) {
 function start() {
   initAudio();
   const M = MISSIONS[mi];
-  game = new Game(M, { message, onEnd });
+  game = new Game(M, { message, onEnd }, loadout);
   R.setGame(game);
   paused = false;
   screen(null);
@@ -72,10 +74,29 @@ const BONUS = {
 function openBriefing(i) {
   mi = i; initAudio();
   const M = MISSIONS[i];
-  game = new Game(M, { message() {}, onEnd() {} }); game.state = 'title'; R.setGame(game);
+  game = new Game(M, { message() {}, onEnd() {} }, loadout); game.state = 'title'; R.setGame(game);
   screen('briefing');
+  renderLoadout();
   brief.show(M);
   brief.type(dossierLines(M, i));
+}
+
+// loadout picker on the briefing map: tap the arrows to cycle each slot
+function renderLoadout() {
+  const el = $('loadout');
+  el.innerHTML = [['PRIMARY', 0, LOADOUT.primary], ['SECONDARY', 1, LOADOUT.secondary]].map(([label, slot, list]) => {
+    const W = WEAPONS[loadout[slot]];
+    return `<div class="lo-row"><div class="lo-label">${label}</div>
+      <button class="lo-arrow" data-slot="${slot}" data-dir="-1">◀</button>
+      <div class="lo-gun"><b>${W.name}</b><span>${W.desc}</span></div>
+      <button class="lo-arrow" data-slot="${slot}" data-dir="1">▶</button></div>`;
+  }).join('');
+  el.querySelectorAll('.lo-arrow').forEach(b => b.onclick = () => {
+    const slot = +b.dataset.slot, list = slot ? LOADOUT.secondary : LOADOUT.primary;
+    const i = (list.indexOf(loadout[slot]) + +b.dataset.dir + list.length) % list.length;
+    if (list.indexOf(loadout[slot]) < 0) loadout[slot] = list[0]; else loadout[slot] = list[i];
+    saveLoadout(); sfx('reload', 0.5); renderLoadout();
+  });
 }
 
 function onEnd(won, why, s, time) {
@@ -149,6 +170,13 @@ function hud() {
   $('ammo').innerHTML = P.reload > 0 ? '<i>RELOADING</i>' : `${g.mag}<small> / ${g.reserve}</small>`;
   $('nade-count').textContent = P.grenades;
   $('btn-nade').classList.toggle('cooking', !!P.cook);
+  const tk = $('btn-take'), take = game.state === 'play' && !paused ? game.takeTarget : null;
+  tk.classList.toggle('show', !!take);
+  if (take && R.P) {
+    const [x, y] = R.P(take.x, take.y, 0.6);
+    tk.style.left = `${Math.max(60, Math.min(innerWidth - 60, x / R.dpr))}px`; tk.style.top = `${Math.max(70, Math.min(innerHeight - 30, y / R.dpr))}px`;
+    tk.innerHTML = `TAKE<br><small>${WEAPONS[take.gun].name}</small>`;
+  }
   const td = $('btn-td'), tgt = game.state === 'play' && !paused ? game.tdTarget : null;
   td.classList.toggle('show', !!tgt);
   if (tgt && R.P) { // float the button just above the guard's head
@@ -168,6 +196,7 @@ function loop(now) {
   if (!paused) {
     const P = game.player;
     const ps = R.P ? R.P(P.x, P.y, 0.85) : [innerWidth / 2, innerHeight / 2];
+    input.ring = game.weapon ? game.weapon.ring : 0.58;
     ui = input.poll({ x: ps[0] / R.dpr, y: ps[1] / R.dpr });
     ui.nadeTarget = nadeTarget(ui.nade);
     if (ui.acts.has('pause')) { setPaused(true); }
@@ -175,7 +204,7 @@ function loop(now) {
   }
   const obj = game.state === 'play' ? objective() : null;
   $('obj').textContent = obj ? obj.text : '';
-  R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, objective: obj });
+  R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, ring: input.ring, objective: obj });
   hud();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('show'); }
 }
