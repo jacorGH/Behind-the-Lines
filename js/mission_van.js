@@ -45,6 +45,7 @@ export const MISSION_VAN = {
     objectives: ['Pull the valves from the van before the five minutes are up', 'Get out to the tram depot'],
   },
   bonus: [
+    { id: 'hide2', text: 'Hide two bodies' },
     { id: 'radio', text: 'Send the patrols off on fake orders' },
     { id: 'cards', text: 'Take the frequency log' },
     { id: 'ghost', text: 'Never raise the alarm' },

@@ -36,6 +36,7 @@ export const MISSION1 = {
   radios: [{ lure: [20, 1], name: 'the north road', de: 'Zur Straßensperre' }],
   reinforce: [20.5, 1.5],
   bonus: [
+    { id: 'hide2', text: 'Hide two bodies' },
     { id: 'radio', text: 'Send fake orders on their radio' },
     { id: 'mg', text: 'Silence the MG42 nest' },
     { id: 'td2', text: 'Two silent takedowns' },

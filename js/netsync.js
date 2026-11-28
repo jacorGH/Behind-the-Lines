@@ -6,8 +6,8 @@ import { sfx as playSfx, listener } from './audio.js';
 
 // actor fields the renderer and HUD read
 const AK = ['x', 'y', 'angle', 'walk', 'flash', 'alive', 'state', 'hp', 'maxHp', 'aware', 'hidden', 'scared', 'fade',
-  'disguised', 'item', 'rollT', 'deadAngle', 'duck', 'free', 'alertT', 'vx', 'vy', 'seesP', 'boxed', 'boxMove', 'lured'];
-const PK = ['wi', 'reload', 'steady', 'grenades', 'cover', 'name', 'color', 'netId', 'respawnT', 'aiming', 'tdT', 'gadget', 'gadgetUses', 'smokes'];
+  'disguised', 'item', 'rollT', 'deadAngle', 'duck', 'free', 'alertT', 'vx', 'vy', 'seesP', 'boxed', 'boxMove', 'lured', 'hiddenBody'];
+const PK = ['wi', 'reload', 'steady', 'grenades', 'cover', 'name', 'color', 'netId', 'respawnT', 'aiming', 'tdT', 'gadget', 'gadgetUses', 'canHide'];
 // helpers whose calls are replayed on guests
 const FX = ['blood', 'dust', 'sparks', 'leaves', 'splash', 'decal', 'fxShot', 'fxBlast', 'fxSlash', 'fxText', 'ejectClip', 'fxSmoke'];
 const r2 = v => typeof v === 'number' ? Math.round(v * 100) / 100 : v;
@@ -26,6 +26,8 @@ function wire(g, a) {
     o.itg = a.itemTarget ? g.items.indexOf(a.itemTarget) : -1;
     o.sig = a.canSignal ? 1 : 0;
     o.rt = a.radioTarget ? g.radios.indexOf(a.radioTarget) : -1;
+    o.cy = a.carry ? a.carry.id : -1;
+    o.bdt = a.bodyTarget ? a.bodyTarget.id : -1;
   }
   if (a.checking !== undefined) o.ck = a.checking ? a.checking.id : -1;
   return o;
@@ -115,6 +117,8 @@ Object.assign(Game.prototype, {
         if (k === 'tk') { a.tkIdx = v; continue; }
         if (k === 'itg') { a.itemTarget = v >= 0 ? this.items[v] : null; continue; }
         if (k === 'sig') { a.canSignal = !!v; continue; }
+        if (k === 'cy') { a.carry = v >= 0 ? this.byId(v) : null; continue; }
+        if (k === 'bdt') { a.bodyTarget = v >= 0 ? this.byId(v) : null; continue; }
         if (k === 'rt') { a.radioTarget = v >= 0 ? this.radios[v] : null; continue; }
         if (k === 'ck') { a.ckId = v; continue; }
         a[k] = v === null ? undefined : v;
@@ -170,7 +174,7 @@ Object.assign(Game.prototype, {
       const mlen = Math.hypot(inp.mx || 0, inp.my || 0);
       if (P.rollT > 0 || P.tdT > 0 || P.boxed) { P.x += (P.nx - P.x) * k; P.y += (P.ny - P.y) * k; }
       else if (mlen > 0.05) {
-        const W0 = WEAPONS[P.guns[P.wi].id], sp = 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (P.cook ? 0.8 : 1) * (L.slowAt ? L.slowAt(P.x, P.y) : 1);
+        const W0 = WEAPONS[P.guns[P.wi].id], sp = (P.carry ? 2.5 / 4.4 : 1) * 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (P.cook ? 0.8 : 1) * (L.slowAt ? L.slowAt(P.x, P.y) : 1);
         const m = Math.min(1, mlen);
         P.x += inp.mx / mlen * m * sp * dt; P.y += inp.my / mlen * m * sp * dt; L.resolve(P);
       }

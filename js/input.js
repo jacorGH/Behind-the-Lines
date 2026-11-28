@@ -37,7 +37,7 @@ export class Input {
       });
     });
 
-    const KEYACT = { Space: 'roll', KeyQ: 'swap', KeyR: 'reload', Escape: 'pause', KeyP: 'pause', KeyF: 'takedown', KeyE: 'takedown', KeyB: 'gadget', KeyT: 'tamper', KeyC: 'crack', KeyV: 'signal', KeyX: 'take' };
+    const KEYACT = { Space: 'roll', KeyQ: 'swap', KeyR: 'reload', Escape: 'pause', KeyP: 'pause', KeyF: 'takedown', KeyE: 'takedown', KeyB: 'gadget', KeyT: 'tamper', KeyC: 'crack', KeyV: 'signal', KeyX: 'take', KeyH: 'drag' };
     window.addEventListener('keydown', e => {
       if (e.repeat) { e.preventDefault(); return; }
       this.keys.add(e.code);

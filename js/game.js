@@ -341,6 +341,20 @@ export class Game {
       P.steady = Math.min(W0.steady || 0.5, (P.steady || 0) + dt * rate);
     } else if (!inp.firing) P.steady = Math.max(0, (P.steady || 0) - dt * 3);
 
+    // bodies: drag them out of sight; dropped beside a hedge, tree or crate they're hidden for good
+    P.bodyTarget = null;
+    if (P.carry) {
+      if (!P.alive || inp.firing || inp.fireEdge || acts.has('roll') || acts.has('nadeStart') || acts.has('takedown') || acts.has('gadget') || acts.has('drag')) this.dropBody(P);
+      else if (P.disguised && P.watched) { this.blowCover('A guard saw you dragging a body'); }
+    } else if (P.alive && !P.boxed && P.rollT <= 0 && !P.cook && P.tdT <= 0) {
+      let bd = 1.1;
+      for (const b of this.actors) {
+        if (b.alive || b.kind !== 'enemy' || b.hidden || b.hiddenBody || b.type === 'dog' || (b.deadT || 0) < 0.3 || this.players.some(o => o.carry === b)) continue;
+        const d = dist(P, b); if (d < bd) { bd = d; P.bodyTarget = b; }
+      }
+      if (acts.has('drag') && P.bodyTarget) { P.carry = P.bodyTarget; P.bodyTarget = null; P.steady = 0; this.sfx('thud', 0.3, P.x, P.y); }
+    }
+
     // the box: anything loud or busy and you stand up out of it
     if (P.boxed && (inp.firing || inp.fireEdge || acts.has('roll') || acts.has('nadeStart') || acts.has('takedown') || acts.has('crack') || acts.has('tamper') || acts.has('take'))) this.unbox(P);
     if (P.boxed) P.steady = 0;
@@ -367,13 +381,21 @@ export class Game {
       if (t) { const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy); if (d > 0.55) { vx = dx / d * 5; vy = dy / d * 5; } }
     } else if (P.rollT > 0) { P.rollT -= dt; vx = P.rdx * 8.5; vy = P.rdy * 8.5; }
     else {
-      const sp = P.boxed ? 2.3 : 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
+      const sp = P.boxed ? 2.3 : P.carry ? 2.5 : 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
       vx = inp.mx * sp; vy = inp.my * sp;
     }
     const slow = L.slowAt(P.x, P.y); vx *= slow; vy *= slow;
     P.vx = vx; P.vy = vy;
     P.x += vx * dt; P.y += vy * dt; L.resolve(P); this.pushBarrels(P);
     P.walk += Math.hypot(vx, vy) * dt * 2.4;
+    if (P.carry) {
+      const b = P.carry, k = Math.min(1, dt * 10);
+      const bx = P.x - Math.cos(P.angle) * 0.62, by = P.y - Math.sin(P.angle) * 0.62;
+      b.x += (bx - b.x) * k; b.y += (by - b.y) * k; L.resolve(b);
+      b.deadAngle = Math.atan2(P.y - b.y, P.x - b.x);
+      if (Math.hypot(vx, vy) > 0.5 && Math.random() < dt * 5) this.dust(b.x, b.y, 1, 0.05);
+      P.canHide = this.hideSpot(b);
+    } else P.canHide = false;
     if (slow < 1 && Math.hypot(vx, vy) > 1 && Math.random() < dt * 8) this.splash(P.x, P.y);
 
     // weapons
@@ -535,6 +557,20 @@ export class Game {
     P.boxed = 1; P.steady = 0; P.reload = Math.max(P.reload, 0);
     this.sfx('box', 0.8, P.x, P.y); this.dust(P.x, P.y, 4);
     if (!this.stats.boxed) { this.stats.boxed = true; this.announce('In the box. Keep still and they look right past you.', 2.2); }
+  }
+  hideSpot(b) {
+    const L = this.level, tx = Math.floor(b.x), ty = Math.floor(b.y);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if ('HTcKRb'.includes(L.ch(tx + dx, ty + dy))) return true;
+    return false;
+  }
+  dropBody(P) {
+    const b = P.carry; if (!b) return;
+    P.carry = null; P.canHide = false;
+    if (this.hideSpot(b)) {
+      b.hiddenBody = true; b.found = true; this.stats.hidden = (this.stats.hidden || 0) + 1;
+      this.leaves(b.x, b.y, 0.3); this.sfx('thud', 0.4, b.x, b.y);
+      this.fxText('BODY HIDDEN', b.x, b.y, '#e8f5c8');
+    } else this.sfx('thud', 0.35, b.x, b.y);
   }
   unbox(P) {
     if (!P.boxed) return;

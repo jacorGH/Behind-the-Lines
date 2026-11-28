@@ -1117,13 +1117,18 @@ export class Renderer {
   drawBody(a) {
     const ctx = this.ctx, [x, y, f] = this.P(a.x, a.y, 0.12), s = this.ppu * f;
     const ang = a.deadAngle ?? a.angle;
+    if (a.hiddenBody) ctx.globalAlpha = 0.4;
     const col = a.kind === 'player' ? '#5d6838' : a.kind === 'airman' ? '#6e4a2c' : a.type === 'officer' ? '#4d5250' : '#5c6155';
     ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(-s * 0.3, -s * 0.2, s * 0.85, s * 0.45);
     ctx.fillStyle = col; ctx.fillRect(-s * 0.35, -s * 0.18, s * 0.75, s * 0.36);
     ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.fillRect(-s * 0.35, -s * 0.12, s * 0.2, s * 0.1); ctx.fillRect(-s * 0.35, s * 0.03, s * 0.2, s * 0.1);
     ctx.fillStyle = a.kind === 'enemy' ? '#565c52' : '#4c5729'; ctx.beginPath(); ctx.arc(s * 0.5, 0, s * 0.17, 0, 7); ctx.fill();
-    ctx.restore();
+    if (a.hiddenBody) { // tucked under the hedge: a few leaves and shadow over it
+      ctx.globalAlpha = 0.8; ctx.fillStyle = '#2f4a22';
+      for (const [u, v, r] of [[-0.2, -0.1, 0.22], [0.15, 0.12, 0.2], [0.42, -0.06, 0.16], [-0.05, 0.16, 0.14]]) { ctx.beginPath(); ctx.arc(u * s, v * s, r * s, 0, 7); ctx.fill(); }
+    }
+    ctx.restore(); ctx.globalAlpha = 1;
   }
 
   drawParts(game, high) {
@@ -1261,42 +1266,29 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(px, py - ppu * 0.9, W2 * 0.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - Pl.reload / 2)); ctx.stroke();
     }
 
-    // objective marker: the green escape-route arrow from the icon art
-    const obj = ui.objective;
-    if (obj && Pl.alive) {
-      const t = performance.now() / 1000, G = '120,255,90';
+    // objective marker: a faint warm-yellow guide. 'near' (default) shows it only close to the goal,
+    // 'always' keeps an edge pointer on, 'off' hides it
+    const obj = ui.objective, wmode = ui.waypoint || 'near';
+    const objD = obj ? Math.hypot(obj.x - Pl.x, obj.y - Pl.y) : 0;
+    if (obj && Pl.alive && wmode !== 'off' && (wmode === 'always' || objD < 13)) {
+      const t = performance.now() / 1000, Y = '255,214,110';
       const [ox, oy] = P(obj.x, obj.y, 0.3);
       const m = 40 * d, on = ox > m && ox < W - m && oy > m && oy < H - m;
-      const dirA = Math.atan2(obj.y - Pl.y, obj.x - Pl.x), dist2 = Math.hypot(obj.x - Pl.x, obj.y - Pl.y);
-      ctx.globalCompositeOperation = 'lighter';
-      // dashed trail of glowing squares leading away from you toward the goal
-      if (dist2 > 2.5) for (let i = 0; i < 4; i++) {
-        const k = 1.1 + i * 0.55 + ((t * 1.4) % 0.55), [qx, qy] = P(Pl.x + Math.cos(dirA) * k, Pl.y + Math.sin(dirA) * k, 0.05);
-        const sz = ppu * 0.13, al = 0.45 - i * 0.08;
-        ctx.save(); ctx.translate(qx, qy); ctx.rotate(dirA + Math.PI / 4);
-        ctx.fillStyle = `rgba(${G},${al})`; ctx.fillRect(-sz / 2, -sz / 2, sz, sz); ctx.restore();
-      }
-      const arrow = (x, y, a, sc) => {
-        ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(sc, sc);
-        ctx.shadowColor = `rgba(${G},0.9)`; ctx.shadowBlur = 14;
-        ctx.fillStyle = `rgba(${G},0.85)`;
-        ctx.beginPath(); ctx.moveTo(18, 0); ctx.lineTo(-2, -16); ctx.lineTo(-2, -7); ctx.lineTo(-16, -7); ctx.lineTo(-16, 7); ctx.lineTo(-2, 7); ctx.lineTo(-2, 16); ctx.closePath(); ctx.fill();
-        ctx.restore();
-      };
+      const fade = wmode === 'always' ? 1 : Math.min(1, (13 - objD) / 3);
       if (on) {
-        const b2 = Math.sin(t * 5) * 4 * d;
-        arrow(ox, oy - 34 * d + b2, Math.PI / 2, d * 0.9);
-        ctx.strokeStyle = `rgba(${G},${0.4 + Math.sin(t * 4) * 0.2})`; ctx.lineWidth = 3 * d;
+        const b2 = Math.sin(t * 3) * 3 * d;
+        ctx.strokeStyle = `rgba(${Y},${(0.3 + Math.sin(t * 3) * 0.12) * fade})`; ctx.lineWidth = 2 * d;
         ctx.beginPath(); ctx.ellipse(ox, oy + 6 * d, ppu * 0.6, ppu * 0.35, 0, 0, 7); ctx.stroke();
+        ctx.fillStyle = `rgba(${Y},${0.5 * fade})`;
+        ctx.beginPath(); ctx.moveTo(ox, oy - 14 * d + b2); ctx.lineTo(ox - 7 * d, oy - 24 * d + b2); ctx.lineTo(ox + 7 * d, oy - 24 * d + b2); ctx.closePath(); ctx.fill();
       } else {
         const a2 = Math.atan2(oy - H / 2, ox - W / 2);
         const ex = Math.max(m, Math.min(W - m, W / 2 + Math.cos(a2) * W)), ey = Math.max(m + 75 * d, Math.min(H - m - 20 * d, H / 2 + Math.sin(a2) * H));
-        arrow(ex, ey, a2, d);
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.fillStyle = '#b8ff9a'; ctx.font = `800 ${Math.round(11 * d)}px system-ui,sans-serif`; ctx.textAlign = 'center';
-        ctx.fillText(`${Math.round(dist2 * 2)}m`, ex - Math.cos(a2) * 30 * d, ey - Math.sin(a2) * 30 * d + 4 * d);
+        ctx.save(); ctx.translate(ex, ey); ctx.rotate(a2); ctx.fillStyle = `rgba(${Y},${0.5 * fade})`;
+        ctx.beginPath(); ctx.moveTo(10 * d, 0); ctx.lineTo(-6 * d, -8 * d); ctx.lineTo(-2 * d, 0); ctx.lineTo(-6 * d, 8 * d); ctx.closePath(); ctx.fill(); ctx.restore();
+        ctx.fillStyle = `rgba(${Y},${0.55 * fade})`; ctx.font = `700 ${Math.round(10 * d)}px system-ui,sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText(`${Math.round(objD * 2)}m`, ex - Math.cos(a2) * 22 * d, ey - Math.sin(a2) * 22 * d + 4 * d);
       }
-      ctx.globalCompositeOperation = 'source-over';
     }
 
     // virtual sticks

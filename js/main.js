@@ -35,6 +35,8 @@ const LOCAL_NET = params.get('net') === 'local';
 let net = null, role = 'solo', packer = null, sendT = 0, snapT = 0, fullNext = false;
 const guestMeta = new Map();
 const IDLE = { mx: 0, my: 0, ax: 0, ay: 0, acts: new Set(), touch: true };
+const WP_MODES = ['near', 'always', 'off'], WP_LABEL = { near: 'WAYPOINT: NEAR THE GOAL', always: 'WAYPOINT: ALWAYS ON', off: 'WAYPOINT: OFF' };
+let waypoint = (() => { try { const w = localStorage.getItem('btl-waypoint'); return WP_MODES.includes(w) ? w : 'near'; } catch { return 'near'; } })();
 const myName = () => { try { return localStorage.getItem('btl-name') || ''; } catch { return ''; } };
 
 window.addEventListener('resize', () => R.resize());
@@ -90,6 +92,7 @@ const BONUS = {
   ghost: g => !g.stats.alarm,
   cards: g => g.items.some(i => !i.main && i.taken),
   radio: g => g.radios.some(r => r.tampered),
+  hide2: g => (g.stats.hidden || 0) >= 2,
   noreinf: g => !g.actors.some(a => a.reinf),
 };
 
@@ -256,6 +259,16 @@ function hud() {
   const gb = $('btn-gadget'), gl = P.gadget === 'smoke' ? `SMOKE<span class="gc">${P.gadgetUses}</span>` : P.boxed ? 'OUT' : 'BOX';
   if (gb.dataset.v !== gl) { gb.dataset.v = gl; gb.innerHTML = gl; }
   gb.classList.toggle('boxed', !!P.boxed);
+  const dg = $('btn-drag'), live = game.state === 'play' && !paused && P.alive, body = live && !P.carry ? P.bodyTarget : null;
+  dg.classList.toggle('show', !!(body || (live && P.carry)));
+  dg.classList.toggle('hide', !!(live && P.carry && P.canHide));
+  if ((body || (live && P.carry)) && R.P) {
+    const at = P.carry ? P : body, [x, y] = R.P(at.x, at.y, P.carry ? 2.5 : 1.0);
+    const shift = !P.carry && game.takeTarget ? -70 : 0;
+    dg.style.left = `${Math.max(60, Math.min(innerWidth - 60, x / R.dpr + shift))}px`; dg.style.top = `${Math.max(80, y / R.dpr)}px`;
+    const lbl = P.carry ? (P.canHide ? 'HIDE<br>BODY' : 'DROP<br>BODY') : 'DRAG<br>BODY';
+    if (dg.dataset.v !== lbl) { dg.dataset.v = lbl; dg.innerHTML = lbl; }
+  }
   const tk = $('btn-take'), take = game.state === 'play' && !paused ? game.takeTarget : null;
   tk.classList.toggle('show', !!take);
   if (take && R.P) {
@@ -294,7 +307,7 @@ function loop(now) {
   netTick(dt);
   const obj = game.state === 'play' ? objective() : null;
   $('obj').textContent = obj ? obj.text : '';
-  R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, ring: input.ring, objective: obj });
+  R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, ring: input.ring, objective: obj, waypoint });
   hud();
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').classList.remove('show'); }
 }
@@ -402,6 +415,8 @@ function leaveCoop(reason) {
   if (reason) message(reason, 2.4);
 }
 $('invite').onclick = startHosting;
+$('wp-btn').textContent = WP_LABEL[waypoint];
+$('wp-btn').onclick = () => { waypoint = WP_MODES[(WP_MODES.indexOf(waypoint) + 1) % WP_MODES.length]; try { localStorage.setItem('btl-waypoint', waypoint); } catch { } $('wp-btn').textContent = WP_LABEL[waypoint]; };
 $('share').onclick = sendInvite;
 $('join-go').onclick = () => joinCoop(params.get('join') || '');
 $('join-solo').onclick = () => leaveCoop();
