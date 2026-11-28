@@ -18,6 +18,7 @@ export const MISSION_TRAIN = {
   zoom: 0.82,
   lights: [[22.5, 7.5], [30.5, 7.5], [42.5, 7.5], [50.5, 7.5], [62.5, 7.5], [70.5, 7.5], [82.5, 7.5], [90.5, 7.5], [102.5, 7.5], [110.5, 7.5]],
   mustSave: 2,
+  escort: 'follow',   // the airmen must stay with you through the paper checks
   briefing: {
     from: 'MI9 / MIS-X — ESCAPE & EVASION — LONDON',
     op: 'OPERATION SLEEPER',

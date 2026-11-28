@@ -29,7 +29,22 @@ THEMES.train = {
   blotch: ['rgba(0,0,0,0.04)', 'rgba(255,230,200,0.03)'], bank: 'rgba(0,0,0,0)',
   grade: 'rgb(150,146,172)', bg: '#141c16', tree: 'oak', night: true, under: 'floor', shadow: 0.22,
 };
+THEMES.paris = {
+  col: { grass: '#34402c', road: '#55514a', cobble: '#5e5a52', floor: '#5a4632', dock: '#4c3b2b', water: '#18303c', yard: '#4a4640', ford: '#3b5560' },
+  blotch: ['rgba(0,0,0,0.05)', 'rgba(200,190,170,0.03)'], bank: 'rgba(60,55,45,0.9)',
+  grade: 'rgb(112,116,158)', bg: '#141812', tree: 'oak', night: true, shadow: 0.2,
+  roofs: ['#4a4f5a', '#3e434c', '#56504a'],
+};
 const rnd = (s) => { s = Math.sin(s * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+
+// co-op team-mates: same olive kit with a different helmet band so you can tell who's who
+const MATES = [
+  { body: '#5d6838', dark: '#3f4826', helm: '#4c5729', rim: '#3a4220' },
+  { body: '#56653f', dark: '#3a4629', helm: '#3f5560', rim: '#2b3c44' },
+  { body: '#606339', dark: '#424526', helm: '#6a5a2c', rim: '#4a3e1e' },
+  { body: '#5a6340', dark: '#3e452b', helm: '#5c3f3a', rim: '#3e2a26' },
+];
+const TAGS = ['#e8f5c8', '#8fd3ff', '#ffd36e', '#ff9a8a'];
 
 export class Renderer {
   constructor(canvas) {
@@ -124,6 +139,10 @@ export class Renderer {
           g.fillStyle = `rgb(${v + 8},${v + 2},${v - 10})`;
           g.beginPath(); g.roundRect ? g.roundRect(px + i * sz + off + 1, py + j * sz + 1, sz - 2.5, sz - 2.5, 3) : g.rect(px + i * sz + off + 1, py + j * sz + 1, sz - 2.5, sz - 2.5); g.fill();
         }
+      } else if (k === 'floor' && !def.train) { // parquet
+        g.strokeStyle = 'rgba(20,12,6,0.35)'; g.lineWidth = 1.5;
+        for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(px, py + i * GPX / 4); g.lineTo(px + GPX, py + i * GPX / 4); g.stroke(); }
+        for (let i = 0; i < 4; i++) { const ox = ((x + i) % 2) * GPX / 2; g.beginPath(); g.moveTo(px + ox + GPX / 4, py + i * GPX / 4); g.lineTo(px + ox + GPX / 4, py + (i + 1) * GPX / 4); g.stroke(); }
       } else if (k === 'dock') {
         for (let i = 0; i < 4; i++) {
           const v = 95 + Math.random() * 25;
@@ -183,7 +202,18 @@ export class Renderer {
     this.blocks = [];
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
       const t = TILES[L.ch(x, y)];
-      if (t.h && t.kind !== 'building') this.blocks.push({ x, y, t, h: t.h, s: rnd(x * 31 + y * 17) });
+      if (t.h && t.kind !== 'building' && t.kind !== 'van') this.blocks.push({ x, y, t, h: t.h, s: rnd(x * 31 + y * 17) });
+    }
+    // vehicles: one bounding box per connected run of van tiles
+    this.vans = [];
+    const seenV = new Set();
+    for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+      if (L.ch(x, y) !== 'n' || seenV.has(y * L.w + x)) continue;
+      let x1 = x, y1 = y;
+      while (L.ch(x1 + 1, y) === 'n') x1++;
+      while (L.ch(x, y1 + 1) === 'n') y1++;
+      for (let yy = y; yy <= y1; yy++) for (let xx = x; xx <= x1; xx++) seenV.add(yy * L.w + xx);
+      this.vans.push({ x0: x, y0: y, x1: x1 + 1, y1: y1 + 1 });
     }
   }
 
@@ -285,6 +315,9 @@ export class Renderer {
     for (const f of game.fires) if (f.z < 1 && vis(f.x, f.y)) this.drawCampfire(f);
     // ---- pickups, barrels, bodies
     for (const p of game.pickups) if (p.alive && vis(p.x, p.y)) this.drawPickup(p);
+    for (const it of game.items) if (!it.taken && vis(it.x, it.y)) this.drawItem(it, game, t);
+    for (const r of game.radios || []) if (vis(r.x, r.y)) this.drawRadio(r, game, t);
+    if (game.def.extract === 'courier' && game.extractCenter && vis(game.extractCenter.x, game.extractCenter.y)) this.drawCourier(game.extractCenter, t);
     for (const b of game.barrels) if (b.alive && vis(b.x, b.y)) this.drawBarrel(b);
     for (const a of game.actors) if (!a.alive && !a.hidden && vis(a.x, a.y)) this.drawBody(a);
 
@@ -318,10 +351,12 @@ export class Renderer {
       const mx = Math.max(B.x0, Math.min(cx, B.x1)), my = Math.max(B.y0, Math.min(cy, B.y1));
       items.push({ B, z: B.ridge, d: -Math.hypot(mx - cx, my - cy) });
     }
+    for (const V of this.vans) if (vis(V.x0, V.y0) || vis(V.x1, V.y1)) items.push({ V, z: 1.7, d: -Math.hypot((V.x0 + V.x1) / 2 - cx, (V.y0 + V.y1) / 2 - cy) });
     items.sort((a, b) => a.z - b.z || a.d - b.d);
-    for (const it of items) it.B ? this.drawHouse(it.B, cx, cy) : this.drawBlock(it.b, L);
+    for (const it of items) it.V ? this.drawVan(it.V, t, game) : it.B ? this.drawHouse(it.B, cx, cy) : this.drawBlock(it.b, L);
 
     if (game.def.train) this.drawLoco(t);
+    this.drawSmokes(game);
     this.drawParts(game, true);
 
     // ---- ghosts: you can always see yourself and your airmen through roofs
@@ -382,6 +417,7 @@ export class Renderer {
       trainwall: ['#33432f', '#4a5c40', '#283624'],
       loco: ['#151517', '#26262a', '#0f0f11'],
       bench: ['#2f4430', '#4f6d47', '#273a28'],
+      iwall: ['#7d7466', '#b3a990', '#6a6256'],
       table: ['#5a4028', '#e6dfcf', '#4a3420'],
       rock: ['#5b5f68', '#80858f', '#4b4f57'],
       tower: ['#4a3a2c', '#5e4a38', '#3e3024'],
@@ -430,6 +466,8 @@ export class Renderer {
     } else if (t.kind === 'trainwall') {
       ctx.strokeStyle = 'rgba(210,180,90,0.55)'; ctx.lineWidth = s * 0.06;
       const m1 = P(x, y + 0.5, h), m2 = P(x + 1, y + 0.5, h); ctx.beginPath(); ctx.moveTo(m1[0], m1[1]); ctx.lineTo(m2[0], m2[1]); ctx.stroke();
+    } else if (t.kind === 'iwall') {
+      ctx.strokeStyle = 'rgba(60,52,44,0.5)'; ctx.lineWidth = s * 0.05; this.quad(tl, tr, br, bl); ctx.stroke();
     } else if (t.kind === 'loco') {
       if ((x + y) % 3 === 0) { const [rx, ry] = P(x + 0.5, y + 0.5, h); ctx.fillStyle = '#3a3a3e'; ctx.beginPath(); ctx.arc(rx, ry, s * 0.07, 0, 7); ctx.fill(); }
       if (y === 7 && x === 9) { const [cx2, cy2] = P(9.5, 7.5, h + 0.3); ctx.fillStyle = '#0a0a0a'; ctx.beginPath(); ctx.arc(cx2, cy2, s * 0.45, 0, 7); ctx.fill(); ctx.fillStyle = '#2a2a2a'; ctx.beginPath(); ctx.arc(cx2, cy2, s * 0.3, 0, 7); ctx.fill(); }
@@ -647,7 +685,8 @@ export class Renderer {
   drawGrenade(g, t) {
     const ctx = this.ctx, [gx, gy] = this.P(g.x, g.y), [x, y, f] = this.P(g.x, g.y, g.z + 0.08), s = this.ppu * f;
     ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(gx, gy, s * 0.1, s * 0.07, 0, 0, 7); ctx.fill();
-    ctx.fillStyle = g.owner.team === 1 ? '#5a5f55' : '#3e4a2a'; ctx.beginPath(); ctx.arc(x, y, s * 0.1, 0, 7); ctx.fill();
+    ctx.fillStyle = g.smoke ? '#8a8f86' : g.owner.team === 1 ? '#5a5f55' : '#3e4a2a'; ctx.beginPath(); ctx.arc(x, y, s * 0.1, 0, 7); ctx.fill();
+    if (g.smoke) { ctx.fillStyle = '#d8d8d0'; ctx.fillRect(x - s * 0.1, y - s * 0.02, s * 0.2, s * 0.04); return; }
     if (g.landed && g.fuse < 1.6 && Math.sin(t * 22) > 0) {
       ctx.strokeStyle = 'rgba(255,60,40,0.8)'; ctx.lineWidth = 2 * this.dpr;
       ctx.beginPath(); ctx.arc(gx, gy, this.ppu * 3.2 * (1 - g.fuse / 2.1) + this.ppu * 0.4, 0, 7); ctx.stroke();
@@ -660,8 +699,9 @@ export class Renderer {
     if (a.kind === 'civ') return this.drawCiv(a);
     const ctx = this.ctx, P = this.P, ppu = this.ppu;
     const isP = a.kind === 'player', isA = a.kind === 'airman', E = a.kind === 'enemy';
+    if (isP && a.boxed) return this.drawBox(a, game, ghost);
     const plain = game.def.disguise && (isA || (isP && a.disguised));
-    const pal = isP ? (plain ? { body: '#4a3a2c', dark: '#2e241b', helm: '#2b2622', rim: '#1d1916' } : { body: '#5d6838', dark: '#3f4826', helm: '#4c5729', rim: '#3a4220' })
+    const pal = isP ? (plain ? { body: '#4a3a2c', dark: '#2e241b', helm: '#2b2622', rim: '#1d1916' } : MATES[(a.color || 0) % MATES.length])
       : isA ? (plain ? [{ body: '#3c4656', dark: '#262c36', helm: '#4a4038', rim: '#2e2822' }, { body: '#5a5550', dark: '#3a3733', helm: '#3c3a36', rim: '#24221f' }, { body: '#4d3f35', dark: '#30271f', helm: '#5b4a3a', rim: '#3a2e24' }][this.game.airmen.indexOf(a) % 3] : { body: '#6e4a2c', dark: '#4a3120', helm: '#5a3b22', rim: '#3e2817' })
       : a.type === 'checker' ? { body: '#5a6256', dark: '#3c423a', helm: '#4a5248', rim: '#2a2f29' }
       : a.type === 'officer' ? { body: '#4d5250', dark: '#323634', helm: '#3a3e3c', rim: '#1f2221' }
@@ -669,7 +709,7 @@ export class Renderer {
     const flash = a.flash > 0 && !ghost;
     const ang = a.angle, ca = Math.cos(ang), sa = Math.sin(ang);
     const rolling = isP && a.rollT > 0;
-    const sitting = isA && a.state === 'held';
+    const sitting = isA && (a.state === 'held' || a.state === 'hiding');
 
     if (!ghost) {
       const [sx, sy, sf] = P(a.x + 0.12, a.y + 0.1);
@@ -696,12 +736,13 @@ export class Renderer {
     ctx.beginPath(); ctx.roundRect ? ctx.roundRect(-s * 0.16, -s * 0.28, s * 0.32, s * 0.56, s * 0.12) : ctx.rect(-s * 0.16, -s * 0.28, s * 0.32, s * 0.56); ctx.fill();
     ctx.fillStyle = 'rgba(0,0,0,0.18)'; ctx.fillRect(-s * 0.16, -s * 0.05, s * 0.32, s * 0.1); // belt
     if (isP) { ctx.fillStyle = '#6f6a4a'; ctx.fillRect(-s * 0.2, -s * 0.12, s * 0.1, s * 0.24); } // pack
+    if (isP && a.item) { ctx.fillStyle = '#7a4e2a'; ctx.fillRect(-s * 0.28, -s * 0.16, s * 0.14, s * 0.32); ctx.fillStyle = '#d8b86a'; ctx.fillRect(-s * 0.24, -s * 0.03, s * 0.05, s * 0.06); } // satchel
     ctx.restore();
 
     // weapon + hands
     if (!sitting && !rolling) {
-      const hidden = isP && a.disguised && !(this.uiAiming);
-      const gz = 0.88, gun = hidden ? null : isP ? game.gun.id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
+      const hidden = isP && a.disguised && !(a === game.player ? this.uiAiming : a.aiming);
+      const gz = 0.88, gun = hidden ? null : isP ? a.guns[a.wi || 0].id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
       if (gun) {
         const len = lk.len;
         const [g0x, g0y, gf] = P(a.x + ca * 0.05 + sa * 0.08, a.y + sa * 0.05 - ca * 0.08, gz);
@@ -814,6 +855,160 @@ export class Renderer {
     const glow = 0.35 + Math.sin(t * 7) * 0.1; const [fx, fy] = P(13.2, 7.5, z + 0.1);              // firebox glow under the cab
     const g = ctx.createRadialGradient(fx, fy, 0, fx, fy, ppu * 1.4); g.addColorStop(0, `rgba(255,140,40,${glow})`); g.addColorStop(1, 'rgba(255,100,20,0)');
     ctx.fillStyle = g; ctx.fillRect(fx - ppu * 1.4, fy - ppu * 1.4, ppu * 2.8, ppu * 2.8);
+  }
+
+  // the cardboard box. Yes, that one.
+  drawBox(a, game, ghost) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, h = 0.62, r = 0.36;
+    const moving = Math.hypot(a.vx || 0, a.vy || 0) > 0.3;
+    const wob = moving ? Math.sin(a.walk * 2.2) * 0.05 : 0;
+    const ang = (a.boxAng !== undefined ? a.boxAng : a.angle); a.boxAng = moving ? a.angle : ang;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const cx = a.x + wob * -sa, cy = a.y + wob * ca;
+    const c = [[-r, -r], [r, -r], [r, r], [-r, r]].map(([u, v]) => [cx + u * ca - v * sa, cy + u * sa + v * ca]);
+    if (!ghost) { // shadow
+      const [sx, sy] = P(a.x + 0.1, a.y + 0.1); ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.beginPath(); ctx.ellipse(sx, sy, ppu * 0.48, ppu * 0.38, 0, 0, 7); ctx.fill();
+    }
+    const lo = c.map(([x, y]) => P(x, y, 0)), hi = c.map(([x, y]) => P(x, y, h + (moving ? Math.abs(wob) : 0)));
+    // side walls facing the camera
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4, A = lo[i], B = lo[j], C = hi[j];
+      if ((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) <= 0) continue;
+      this.quad(lo[i], lo[j], hi[j], hi[i]); ctx.fillStyle = i % 2 ? '#8a6a3e' : '#9a7a48'; ctx.fill();
+    }
+    this.quad(hi[0], hi[1], hi[2], hi[3]); ctx.fillStyle = a.flash > 0 && !ghost ? '#fff' : '#b89460'; ctx.fill();
+    // flap seam + tape
+    const mid = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    ctx.strokeStyle = 'rgba(70,50,25,.7)'; ctx.lineWidth = ppu * 0.025;
+    ctx.beginPath(); const m1 = mid(hi[0], hi[3]), m2 = mid(hi[1], hi[2]); ctx.moveTo(m1[0], m1[1]); ctx.lineTo(m2[0], m2[1]); ctx.stroke();
+    ctx.strokeStyle = 'rgba(210,190,140,.85)'; ctx.lineWidth = ppu * 0.09;
+    const t1 = mid(hi[0], hi[1]), t2 = mid(hi[3], hi[2]); ctx.beginPath(); ctx.moveTo(t1[0], t1[1]); ctx.lineTo(t2[0], t2[1]); ctx.stroke();
+    // stencil
+    const [tx, ty, f] = P(cx, cy, h + 0.01);
+    ctx.save(); ctx.translate(tx, ty); ctx.rotate(ang + Math.PI / 2); ctx.fillStyle = 'rgba(60,40,20,.55)';
+    ctx.font = `900 ${Math.round(ppu * f * 0.13)}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.fillText('RATIONS', 0, -ppu * f * 0.12); ctx.restore();
+  }
+
+  // a box prism: only the walls facing the camera, then the lid
+  prism(x0, y0, x1, y1, z0, z1, side, side2, top) {
+    const ctx = this.ctx, P = this.P;
+    const c = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const lo = c.map(([x, y]) => P(x, y, z0)), hi = c.map(([x, y]) => P(x, y, z1));
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4, A = lo[i], B = lo[j], C = hi[j];
+      if ((B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0]) <= 0) continue;
+      this.quad(lo[i], lo[j], hi[j], hi[i]); ctx.fillStyle = i % 2 ? side2 : side; ctx.fill();
+    }
+    this.quad(hi[0], hi[1], hi[2], hi[3]); ctx.fillStyle = top; ctx.fill();
+    return hi;
+  }
+  // the Funkabwehr direction-finding van, loop aerial turning while it listens
+  drawVan(V, t, game) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu;
+    const deaf = game.items.some(i => i.main && i.taken);
+    const cab = V.x1 - 1.15, m = 0.08;
+    // wheels
+    ctx.fillStyle = '#16181a';
+    for (const wx of [V.x0 + 0.7, cab - 0.3, V.x1 - 0.5]) for (const wy of [V.y0 + 0.08, V.y1 - 0.08]) { const [x, y, f] = P(wx, wy, 0.22); ctx.beginPath(); ctx.ellipse(x, y, ppu * f * 0.26, ppu * f * 0.14, 0, 0, 7); ctx.fill(); }
+    this.prism(V.x0 + m, V.y0 + m, cab, V.y1 - m, 0.25, 1.75, '#454b3e', '#3c4236', '#5a6152');
+    const hi = this.prism(cab + 0.04, V.y0 + m + 0.08, V.x1 - m, V.y1 - m - 0.08, 0.25, 1.3, '#4a5042', '#40463a', '#5e6656');
+    // windscreen on the cab roof edge
+    const [wx0, wy0] = P(V.x1 - m - 0.02, V.y0 + 0.35, 1.28), [wx1, wy1] = P(V.x1 - m - 0.02, V.y1 - 0.35, 1.28);
+    ctx.strokeStyle = '#1a2024'; ctx.lineWidth = ppu * 0.12; ctx.beginPath(); ctx.moveTo(wx0, wy0); ctx.lineTo(wx1, wy1); ctx.stroke();
+    // rear doors seam + roof hatch
+    const [hx, hy, hf] = P((V.x0 + cab) / 2, (V.y0 + V.y1) / 2, 1.76);
+    ctx.strokeStyle = 'rgba(30,34,28,.6)'; ctx.lineWidth = ppu * 0.03; ctx.strokeRect(hx - ppu * hf * 0.5, hy - ppu * hf * 0.3, ppu * hf * 1.0, ppu * hf * 0.6);
+    // loop aerial on a mast
+    const ax = (V.x0 + cab) / 2 - 0.4, ay = (V.y0 + V.y1) / 2;
+    const [mx0, my0] = P(ax, ay, 1.76), [mx1, my1, mf] = P(ax, ay, 2.5);
+    ctx.strokeStyle = '#25282a'; ctx.lineWidth = Math.max(1.5, ppu * 0.04); ctx.beginPath(); ctx.moveTo(mx0, my0); ctx.lineTo(mx1, my1); ctx.stroke();
+    const rot = deaf ? 0.6 : t * 1.7, R = ppu * mf * 0.42;
+    ctx.lineWidth = Math.max(2, ppu * 0.055); ctx.strokeStyle = deaf ? '#4a4c48' : '#c9b46a';
+    ctx.beginPath(); ctx.ellipse(mx1, my1 - R * 0.6, Math.max(1, R * Math.abs(Math.cos(rot))), R, 0, 0, 7); ctx.stroke();
+    if (!deaf && Math.sin(t * 6) > 0.6) { ctx.fillStyle = '#ff6a4a'; ctx.beginPath(); ctx.arc(mx1, my1 - R * 1.6, ppu * mf * 0.05, 0, 7); ctx.fill(); }
+    if (deaf && Math.random() < 0.08) game.parts.push({ kind: 'smoke', x: ax, y: ay, z: 1.9, vx: 0.3, vy: -0.1, vz: 0.4, life: 1.2, max: 1.2, size: 0.12, grow: 0.3, shade: 90 });
+    void hi;
+  }
+
+  drawRadio(r, game, t) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, h = 0.72;
+    const [gx, gy] = P(r.x, r.y);
+    if (!r.tampered && !r.dead) {
+      ctx.strokeStyle = `rgba(143,211,255,${0.3 + Math.sin(t * 4) * 0.18})`; ctx.lineWidth = 2.2 * this.dpr;
+      ctx.beginPath(); ctx.ellipse(gx, gy, ppu * 0.62, ppu * 0.46, 0, 0, 7); ctx.stroke();
+    }
+    // field table
+    const x0 = r.x - 0.36, x1 = r.x + 0.36, y0 = r.y - 0.28, y1 = r.y + 0.28;
+    this.quad(P(x0, y1), P(x1, y1), P(x1, y1, h), P(x0, y1, h)); ctx.fillStyle = '#4a3a26'; ctx.fill();
+    this.quad(P(x0, y0, h), P(x1, y0, h), P(x1, y1, h), P(x0, y1, h)); ctx.fillStyle = '#6b5434'; ctx.fill();
+    // the set
+    const bx0 = r.x - 0.24, bx1 = r.x + 0.2, by0 = r.y - 0.18, by1 = r.y + 0.12, bh = h + 0.28;
+    this.quad(P(bx0, by1, h), P(bx1, by1, h), P(bx1, by1, bh), P(bx0, by1, bh)); ctx.fillStyle = r.dead ? '#2a2a26' : '#3c4533'; ctx.fill();
+    this.quad(P(bx0, by0, bh), P(bx1, by0, bh), P(bx1, by1, bh), P(bx0, by1, bh)); ctx.fillStyle = r.dead ? '#383832' : '#55604a'; ctx.fill();
+    const [fx, fy, ff] = P((bx0 + bx1) / 2, by1, (h + bh) / 2), s = ppu * ff;
+    ctx.fillStyle = '#c9c2a8'; ctx.fillRect(fx - s * 0.16, fy - s * 0.06, s * 0.14, s * 0.08);
+    ctx.fillStyle = '#1e211a'; ctx.beginPath(); ctx.arc(fx + s * 0.09, fy - s * 0.02, s * 0.045, 0, 7); ctx.fill();
+    // tally light: red while live, dark when jammed
+    if (!r.dead) { ctx.fillStyle = r.tampered ? '#4a4a40' : Math.sin(t * 5) > 0 ? '#ff4a3a' : '#7a2a22'; ctx.beginPath(); ctx.arc(fx + s * 0.17, fy - s * 0.07, s * 0.03, 0, 7); ctx.fill(); }
+    // whip antenna
+    const [ax, ay] = P(bx1 - 0.04, by0 + 0.04, bh), [ex, ey] = P(bx1 + 0.08, by0 - 0.06, bh + 1.0 + Math.sin(t * 3) * 0.03);
+    ctx.strokeStyle = '#2a2a24'; ctx.lineWidth = Math.max(1, ppu * 0.025); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); ctx.stroke();
+    if (r.prog > 0 && !r.tampered) {
+      ctx.strokeStyle = '#8fd3ff'; ctx.lineWidth = 4 * this.dpr;
+      ctx.beginPath(); ctx.arc(gx, gy, ppu * 0.75, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, r.prog)); ctx.stroke();
+    }
+  }
+
+  // smoke screens: a soft base layer so the cloud reads as solid; particles do the billowing
+  drawSmokes(game) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu;
+    for (const c of game.smokes || []) {
+      if (c.r < 0.2) continue;
+      const [x, y] = P(c.x, c.y, 0.6), R = ppu * c.r * 1.15, a = Math.min(1, c.life / 2);
+      const g = ctx.createRadialGradient(x, y, R * 0.1, x, y, R);
+      g.addColorStop(0, `rgba(196,196,186,${0.82 * a})`); g.addColorStop(0.65, `rgba(186,186,176,${0.6 * a})`); g.addColorStop(1, 'rgba(180,180,170,0)');
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, R, 0, 7); ctx.fill();
+    }
+  }
+
+  drawItem(it, game, t) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, h = it.kind === 'safe' ? 0.9 : 1.2;
+    const [gx, gy] = P(it.x, it.y);
+    // pulsing marker on the floor
+    ctx.strokeStyle = `rgba(255,214,110,${0.35 + Math.sin(t * 4) * 0.2})`; ctx.lineWidth = 2.5 * this.dpr;
+    ctx.beginPath(); ctx.ellipse(gx, gy, ppu * 0.6, ppu * 0.45, 0, 0, 7); ctx.stroke();
+    if (it.kind === 'van') { // the receiver is inside the van; just the spot by the rear doors
+      if (it.prog > 0) { ctx.strokeStyle = '#ffd36e'; ctx.lineWidth = 4 * this.dpr; ctx.beginPath(); ctx.arc(gx, gy, ppu * 0.75, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, it.prog / it.time)); ctx.stroke(); }
+      return;
+    }
+    const x0 = it.x - 0.32, y0 = it.y - 0.3, x1 = it.x + 0.32, y1 = it.y + 0.3;
+    const side = it.kind === 'safe' ? '#24362a' : '#4e5258', top = it.kind === 'safe' ? '#35503c' : '#6a6f76';
+    this.quad(P(x0, y1), P(x1, y1), P(x1, y1, h), P(x0, y1, h)); ctx.fillStyle = side; ctx.fill();
+    this.quad(P(x0, y0, h), P(x1, y0, h), P(x1, y1, h), P(x0, y1, h)); ctx.fillStyle = top; ctx.fill();
+    const [cx, cy, f] = P(it.x, it.y, h + 0.01), s = ppu * f;
+    if (it.kind === 'safe') {
+      ctx.fillStyle = '#b8a36a'; ctx.beginPath(); ctx.arc(cx, cy, s * 0.12, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#2a2418'; ctx.lineWidth = s * 0.02; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(t * (game.player.crack === it ? 9 : 0.5)) * s * 0.1, cy + Math.sin(t * (game.player.crack === it ? 9 : 0.5)) * s * 0.1); ctx.stroke();
+    } else {
+      ctx.strokeStyle = '#3a3e44'; ctx.lineWidth = s * 0.03;
+      for (const k of [-0.15, 0.05]) { ctx.beginPath(); ctx.moveTo(cx - s * 0.22, cy + k * s); ctx.lineTo(cx + s * 0.22, cy + k * s); ctx.stroke(); }
+    }
+    if (it.prog > 0) {
+      ctx.strokeStyle = '#ffd36e'; ctx.lineWidth = 4 * this.dpr;
+      ctx.beginPath(); ctx.arc(gx, gy, ppu * 0.75, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, it.prog / it.time)); ctx.stroke();
+    }
+  }
+
+  // the courier waiting on the quay with his bicycle
+  drawCourier(e, t) {
+    const ctx = this.ctx, P = this.P, ppu = this.ppu, x = e.x + 0.2, y = e.y;
+    ctx.strokeStyle = '#1e1e1e'; ctx.lineWidth = ppu * 0.04;
+    for (const oy of [-0.45, 0.45]) { const [wx, wy, f] = P(x, y + oy, 0.3); ctx.beginPath(); ctx.ellipse(wx, wy, ppu * f * 0.07, ppu * f * 0.3, 0, 0, 7); ctx.stroke(); }
+    const [a1, b1] = P(x, y - 0.45, 0.6), [a2, b2] = P(x, y + 0.45, 0.6); ctx.strokeStyle = '#5a1f1a'; ctx.lineWidth = ppu * 0.06; ctx.beginPath(); ctx.moveTo(a1, b1); ctx.lineTo(a2, b2); ctx.stroke();
+    const [hx, hy, hf] = P(x - 0.45, y + 0.1, 1.0), hs = ppu * hf;
+    ctx.fillStyle = '#3a3a44'; ctx.beginPath(); ctx.arc(hx, hy + hs * 0.1, hs * 0.22, 0, 7); ctx.fill();
+    ctx.fillStyle = '#1f1f24'; ctx.beginPath(); ctx.arc(hx, hy, hs * 0.16, 0, 7); ctx.fill(); // beret
+    if (Math.sin(t * 2) > 0.6) { ctx.fillStyle = 'rgba(255,200,120,0.9)'; ctx.beginPath(); ctx.arc(hx + hs * 0.2, hy - hs * 0.05, hs * 0.04, 0, 7); ctx.fill(); } // cigarette glow
   }
 
   drawCiv(a) {
@@ -976,6 +1171,29 @@ export class Renderer {
   drawOverlay(game, ui) {
     const ctx = this.ctx, P = this.P, ppu = this.ppu, W = this.W, H = this.H, d = this.dpr, Pl = game.player;
     const [px, py] = P(Pl.x, Pl.y, 0.85);
+
+    // co-op: name tags over team-mates, and an edge arrow when they're off screen
+    if (game.players && game.players.length > 1) {
+      ctx.textAlign = 'center'; ctx.font = `800 ${Math.round(11 * d)}px system-ui,sans-serif`;
+      for (const m of game.players) {
+        if (m === Pl || m.hidden) continue;
+        const col = TAGS[(m.color || 0) % TAGS.length];
+        let [x, y] = P(m.x, m.y, 1.7);
+        const off = x < 0 || y < 0 || x > W || y > H;
+        if (off) {
+          const cx = W / 2, cy = H / 2, ang = Math.atan2(y - cy, x - cx), k = Math.min((W / 2 - 30 * d) / Math.abs(Math.cos(ang) || 1e-3), (H / 2 - 30 * d) / Math.abs(Math.sin(ang) || 1e-3));
+          x = cx + Math.cos(ang) * k; y = cy + Math.sin(ang) * k;
+          ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.fillStyle = col;
+          ctx.beginPath(); ctx.moveTo(9 * d, 0); ctx.lineTo(-5 * d, -6 * d); ctx.lineTo(-5 * d, 6 * d); ctx.closePath(); ctx.fill(); ctx.restore();
+          y -= 12 * d;
+        }
+        const label = m.alive ? m.name : m.respawnT > 0 ? `${m.name} · ${Math.ceil(m.respawnT)}s` : `${m.name} ✚`;
+        ctx.fillStyle = 'rgba(10,12,8,.6)'; const w = ctx.measureText(label).width + 10 * d;
+        ctx.fillRect(x - w / 2, y - 11 * d, w, 15 * d);
+        ctx.fillStyle = m.alive ? col : '#e0715b'; ctx.fillText(label, x, y);
+        if (m.alive && !off) { ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(x - 14 * d, y + 6 * d, 28 * d, 3 * d); ctx.fillStyle = col; ctx.fillRect(x - 14 * d, y + 6 * d, 28 * d * Math.max(0, m.hp / m.maxHp), 3 * d); }
+      }
+    }
 
     // speech + floating text
     ctx.textAlign = 'center';

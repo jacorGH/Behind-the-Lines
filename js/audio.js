@@ -113,6 +113,13 @@ const SFX = {
   bell(d, t) { tone(d, t, 0.7, 2350, 2300, 0.18); tone(d, t, 0.4, 4700, 4650, 0.05); },
   stamp(d, t) { noise(d, t, 0.12, 500, 120, 0.9); tone(d, t, 0.1, 90, 50, 0.6); },
   tick(d, t) { tone(d, t, 0.03, 1800, 1700, 0.18, 'square'); },
+  // radio: morse keying while you tamper, a burst of static when it's done
+  morse(d, t) { const n = 1 + ((Math.random() * 3) | 0); for (let i = 0; i < n; i++) tone(d, t + i * 0.09, Math.random() < 0.5 ? 0.04 : 0.11, 760, 760, 0.12, 'sine'); },
+  static(d, t) { for (let i = 0; i < 7; i++) noise(d, t + i * 0.06 + Math.random() * 0.03, 0.05 + Math.random() * 0.06, 2600, 1800, 0.35, 'bandpass', 1.5); noise(d, t, 0.6, 3000, 2400, 0.18, 'bandpass', 0.7); },
+  hiss(d, t) { noise(d, t, 1.6, 7000, 3500, 0.45, 'highpass'); noise(d, t, 0.15, 1200, 300, 0.5); },
+  box(d, t) { noise(d, t, 0.12, 600, 200, 0.7); noise(d, t + 0.05, 0.08, 1800, 900, 0.3, 'bandpass', 2); },
+  // that "!" sting — a nod to a certain sneaking mission
+  sting(d, t) { tone(d, t, 0.09, 740, 740, 0.22, 'square'); tone(d, t + 0.09, 0.35, 1480, 1460, 0.22, 'square'); tone(d, t + 0.09, 0.35, 1109, 1100, 0.1, 'triangle'); },
   stab(d, t) { noise(d, t, 0.12, 900, 200, 0.7); tone(d, t, 0.1, 90, 50, 0.6); },
   glass(d, t) { for (let i = 0; i < 6; i++) tone(d, t + i * 0.03, 0.2, 3000 + Math.random() * 3000, 2000, 0.12, 'triangle'); noise(d, t, 0.3, 6000, 2000, 0.4, 'highpass'); },
   siren(d, t) {

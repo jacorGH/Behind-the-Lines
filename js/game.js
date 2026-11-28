@@ -1,6 +1,6 @@
 // Game simulation: player, enemies, airmen, bullets, grenades, pickups, FX.
 import { Level } from './level.js';
-import { sfx, listener } from './audio.js';
+import { sfx as playSfx, listener } from './audio.js';
 
 // Player weapons. semi = one shot per trigger pull (bigger fire ring, flick to fire);
 // steady = max steadiness bonus (1 = full crit shot); crit = damage multiplier for a full steady shot.
@@ -22,7 +22,12 @@ export const WEAPONS = {
   luger:    { rof: 2, dmg: 10, spread: 0.09, speed: 40, range: 11, snd: 'pistol' },
 };
 for (const W of Object.values(WEAPONS)) if (W.name) { W.maxReserve = Math.round(W.reserve * 1.6); W.ring = W.semi ? 0.8 : 0.58; }
-export const LOADOUT = { primary: ['thompson', 'grease', 'bar', 'shotgun'], secondary: ['garand', 'springfield', 'sten', 'welrod'] };
+export const LOADOUT = { primary: ['thompson', 'grease', 'bar', 'shotgun'], secondary: ['garand', 'springfield', 'sten', 'welrod'], gadget: ['box', 'smoke'] };
+export const GADGETS = {
+  box: { name: 'Cardboard Box', short: 'BOX', desc: 'Keep still and guards look right past it.' },
+  smoke: { name: 'Smoke Canisters ×2', short: 'SMOKE', desc: 'Blinds guards and searchlights.' },
+};
+const TAMPER = 1.3;      // seconds at a field radio to send fake orders and jam it
 const DROPS = { rifle: 'kar98p', smg: 'mp40p' };
 
 const ENEMY = {
@@ -40,13 +45,20 @@ const THANKS = ["Thanks, Yank!", "Get us outta here!", "Right behind you!", "Abo
 const BODY_SHOUTS = ['Was ist das?!', 'Ein Toter!', 'Alarm! Hier!'];
 
 const rand = (a, b) => a + Math.random() * (b - a);
+const exposed = a => a.state === 'follow' || a.state === 'running';   // airmen out in the open
 const TAU = Math.PI * 2;
 export const angDiff = (a, b) => { let d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 export class Game {
-  constructor(def, hooks, loadout = ['thompson', 'garand']) {
-    this.def = def; this.loadout = loadout;
+  constructor(def, hooks, loadout = ['thompson', 'garand'], opts = {}) {
+    this.def = def; this.loadout = loadout; this.opts = opts;
+    this.puppet = !!opts.puppet;          // a co-op guest: draws what the host sends, simulates nothing
+    this.netEvents = null;                // host: events forwarded to guests (enableNetHost)
+    this.remote = new Map();              // host: latest input per guest
+    // escort rule: 'follow' is forced by the mission, 'choice' lets the player pick, none = no escorts
+    this.escortMode = def.escort === 'choice' ? (opts.escort === 'wait' ? 'wait' : 'follow') : 'follow';
+    this.items = [];
     this.level = new Level(def);
     this.hooks = hooks;
     this.t = 0;
@@ -59,7 +71,13 @@ export class Game {
     this.cam = { x: 0, y: 0, shake: 0 };
     this.nextRumble = 5;
     this.pendingBlasts = [];
+    this.radios = []; this.smokes = [];
     for (const s of this.level.spawns) this.spawn(s);
+    // reinforcements: the first alarm brings a truck-load, unless their radio was jammed first
+    this.reinf = def.reinforce ? { at: def.reinforce, called: false, t: 0 } : null;
+    this.actors.forEach((a, i) => { a.id = i; });
+    this.nextId = this.actors.length; this.baseCount = this.actors.length;
+    this.players = [this.player];
     this.cam.x = this.player.x; this.cam.y = this.player.y;
     this.airmen = this.actors.filter(a => a.kind === 'airman');
     // fires: burning houses (mission 1) or campfires / burning barrels at guard posts
@@ -82,17 +100,19 @@ export class Game {
   }
 
   spawn(s) {
-    const base = { x: s.x, y: s.y, r: 0.32, angle: rand(0, TAU), walk: 0, flash: 0, alive: true, vx: 0, vy: 0 };
+    const base = { spawnChar: s.c, x: s.x, y: s.y, r: 0.32, angle: rand(0, TAU), walk: 0, flash: 0, alive: true, vx: 0, vy: 0 };
     switch (s.c) {
       case 'P':
-        this.player = Object.assign(base, {
-          kind: 'player', team: 0, hp: 100, maxHp: 100, angle: -Math.PI / 2,
-          guns: this.loadout.map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), bloom: 0,
-          wi: 0, fireCd: 0, reload: 0, grenades: 3, rollT: 0, rollCd: 0, rdx: 0, rdy: 0, lastHurt: -10,
-        });
+        this.player = this.makePlayer(s.x, s.y, this.loadout, 'host', this.opts.name || 'You');
         this.actors.push(this.player); break;
       case 'A': case 'F':
-        this.actors.push(Object.assign(base, { kind: 'airman', team: 0, hp: 80, maxHp: 80, state: s.c === 'F' ? 'follow' : 'held', free: 0, fade: 1, angle: -Math.PI / 2 })); break;
+        this.actors.push(Object.assign(base, { kind: 'airman', team: 0, hp: 80, maxHp: 80, state: s.c === 'F' ? (this.escortMode === 'wait' ? 'hiding' : 'follow') : 'held', free: 0, fade: 1, angle: -Math.PI / 2 })); break;
+      case 'Y': case 'J': { // objectives to take: the safe (main) and the records cabinet (bonus)
+        const it = (this.def.items || {})[s.c] || {};
+        this.items.push({ key: s.c, main: s.c === 'Y', x: s.x, y: s.y, taken: false, prog: 0, time: it.time ?? (s.c === 'Y' ? 3 : 1.6),
+          name: it.name || (s.c === 'Y' ? 'the stamps' : 'the files'), verb: it.verb || (s.c === 'Y' ? 'CRACK SAFE' : 'TAKE FILES'), kind: it.kind || (s.c === 'Y' ? 'safe' : 'cabinet') });
+        break;
+      }
       case 'S': {
         // searchlights watch the nearest river crossing, otherwise sweep south
         const L = this.level; let base = Math.PI / 2, bd = 12;
@@ -101,10 +121,13 @@ export class Game {
           const d = Math.hypot(x + 0.5 - s.x, y + 0.5 - s.y);
           if (d < bd) { bd = d; base = Math.atan2(y + 0.5 - s.y, x + 0.5 - s.x); }
         }
+        const aim = this.def.lampAim && this.def.lampAim[this.lamps.length];
+        if (aim) base = Math.atan2(aim[1] - s.y, aim[0] - s.x);
         this.lamps.push({ x: s.x, y: s.y, base, angle: base, seed: Math.random() * 6,
           range: 10, half: 0.24, hp: 3, on: true, lock: 0, spotT: 0 });
         break;
       }
+      case '%': { const i = this.radios.length; this.radios.push({ x: s.x, y: s.y, tampered: false, prog: 0, dead: false, def: (this.def.radios || [])[i] || null }); break; }
       case 'C':
         this.actors.push(Object.assign(base, { kind: 'civ', team: 2, hp: 1, maxHp: 1, duck: 0, angle: s.y < 7.5 ? Math.PI / 2 : -Math.PI / 2,
           look: (Math.random() * 6) | 0 })); break;
@@ -129,15 +152,80 @@ export class Game {
   }
 
   get gun() { return this.player.guns[this.player.wi]; }
+
+  makePlayer(x, y, loadout, netId, name) {
+    return {
+      x, y, r: 0.32, angle: -Math.PI / 2, walk: 0, flash: 0, alive: true, vx: 0, vy: 0,
+      kind: 'player', team: 0, hp: 100, maxHp: 100, netId, name,
+      guns: loadout.slice(0, 2).map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), gadget: loadout[2] || 'box', gadgetUses: loadout[2] === 'smoke' ? 2 : 1,
+      bloom: 0, wi: 0, fireCd: 0, reload: 0, grenades: 3, rollT: 0, rollCd: 0, rdx: 0, rdy: 0, lastHurt: -10,
+      disguised: !!this.def.disguise, cover: 1,
+    };
+  }
+  addActor(a) { a.id = this.nextId++; this.actors.push(a); return a; }
+  // ---- co-op: guests join next to a team-mate and leave cleanly
+  addPlayer(netId, name, loadout) {
+    const host = this.players.find(p => p.alive) || this.player;
+    const P = this.addActor(this.makePlayer(host.x + 0.7, host.y + 0.3, loadout, netId, name));
+    P.color = this.players.length; this.level.resolve(P);
+    this.players.push(P);
+    this.announce(`${name} joined`, 1.6, true);
+    return P;
+  }
+  removePlayer(netId) {
+    const P = this.players.find(p => p.netId === netId); if (!P || P === this.player) return;
+    this.players.splice(this.players.indexOf(P), 1);
+    P.alive = false; P.hidden = true; this.remote.delete(netId);
+    this.announce(`${P.name} left`, 1.4, true);
+  }
+  setRemoteInput(netId, i) {
+    const prev = this.remote.get(netId);
+    const acts = new Set(prev ? prev.acts : []); for (const a of i.acts || []) acts.add(a);
+    this.remote.set(netId, { ...i, acts, fireEdge: !!(i.fireEdge || (prev && prev.fireEdge)), nade: null });
+  }
+  nearestPlayer(o) {
+    let best = this.player, bd = Infinity;
+    for (const p of this.players) { if (!p.alive) continue; const d = Math.hypot(p.x - o.x, p.y - o.y); if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
+  // sounds: positional ones go to everyone; a player's own UI sounds only to that player
+  sfx(name, vol, x, y) {
+    const owner = this.cur;
+    if (x === undefined && owner && owner !== this.player) { if (this.netEvents) this.netEvents.push(['s', name, vol, null, null, owner.netId]); return; }
+    playSfx(name, vol, x, y);
+    if (this.netEvents && !(x === undefined && owner)) this.netEvents.push(['s', name, vol, x ?? null, y ?? null, null]);
+  }
+  // messages: inside a player's update they're personal unless marked global
+  announce(text, dur, global = false) {
+    const owner = global ? null : this.cur;
+    if (owner && owner !== this.player) { if (this.netEvents) this.netEvents.push(['m', text, dur, owner.netId]); return; }
+    this.hooks.message(text, dur);
+    if (this.netEvents && !owner) this.netEvents.push(['m', text, dur, null]);
+  }
   get weapon() { return WEAPONS[this.gun.id]; }
 
   // ------------------------------------------------------------------ main update
   update(dt, inp) {
+    if (this.puppet) return this.updatePuppet(dt, inp);
     if (this.state !== 'play') { this.updateFx(dt); return; }
     this.t += dt;
     const P = this.player;
-    this.level.updateFlow(P.x, P.y);
-    this.updatePlayer(dt, inp);
+    const alive = this.players.filter(p => p.alive);
+    this.level.updateFlowMulti(alive.length ? alive : [P]);
+    for (const pl of this.players) {
+      let pin = inp;
+      if (pl !== P) {
+        pin = this.remote.get(pl.netId) || { mx: 0, my: 0, ax: 0, ay: 0, acts: new Set(), touch: true };
+        if (!(pin.acts instanceof Set)) pin.acts = new Set(pin.acts || []);
+      }
+      this.cur = pl; this.updatePlayer(dt, pin, pl); this.cur = null;
+      if (pl !== P) { pin.acts = new Set(); pin.fireEdge = false; }
+      this.updateRespawn(pl, dt);
+    }
+    // the local player's prompts, for the HUD
+    this.tdTarget = P.tdTarget; this.takeTarget = P.takeTarget; this.itemTarget = P.itemTarget; this.canSignal = P.canSignal; this.radioTarget = P.radioTarget;
+    this.updateSmokes(dt);
+    if (this.reinf && this.reinf.t && this.t >= this.reinf.t) this.reinforce();
     for (const a of this.actors) {
       if (!a.alive) { a.deadT = (a.deadT || 0) + dt; continue; }
       if (a.kind === 'enemy') this.updateEnemy(a, dt);
@@ -160,10 +248,15 @@ export class Game {
     // ambient artillery in the distance
     if (this.t > this.nextRumble) {
       this.nextRumble = this.t + rand(7, 16);
-      sfx('rumble', rand(0.35, 0.6)); this.cam.shake = Math.max(this.cam.shake, 0.06);
+      this.sfx('rumble', rand(0.35, 0.6)); this.cam.shake = Math.max(this.cam.shake, 0.06);
     }
-    // camera: follow the player with a look-ahead toward where you're aiming
-    // camera: look further ahead while steadying the Garand; frame the throw while cooking
+    this.updateCamera(dt, inp);
+    this.checkEnd();
+  }
+
+  // camera follows the local player, looking ahead toward where you aim; frames a cooked throw
+  updateCamera(dt, inp) {
+    const P = this.player;
     let tx, ty;
     if (P.cook && P.cook.target) { tx = (P.x * 2 + P.cook.target.x) / 3; ty = (P.y * 2 + P.cook.target.y) / 3; }
     else {
@@ -178,12 +271,30 @@ export class Game {
     const zt = WEAPONS[this.gun.id].scope && inp.aiming ? 1 - 0.3 * (P.steady || 0) : 1;
     this.cam.zoom = (this.cam.zoom || 1) + (zt - (this.cam.zoom || 1)) * Math.min(1, dt * 4);
     listener.x = P.x; listener.y = P.y;
-    this.checkEnd();
+  }
+
+  // co-op: a downed player is back in next to a team-mate after a few seconds
+  updateRespawn(P, dt) {
+    if (P.alive || this.players.length < 2) return;
+    if (P.respawnT === undefined) { if (this.players.some(o => o !== P && o.alive)) { P.respawnT = 6; this.announce(`${P.name} is down — back in 6s`, 1.6, true); } return; }
+    P.respawnT -= dt;
+    if (P.respawnT > 0) return;
+    const mate = this.players.find(o => o !== P && o.alive);
+    P.respawnT = undefined;
+    if (!mate) return;
+    Object.assign(P, { alive: true, hp: P.maxHp, x: mate.x + 0.6, y: mate.y, rollT: 0, cook: null, crack: null, deadT: 0 });
+    this.level.resolve(P);
   }
 
   checkEnd() {
-    const P = this.player, S = this.stats;
-    if (!P.alive) return this.end(false, 'Killed in action');
+    const S = this.stats;
+    if (this.players.every(p => !p.alive && !(p.respawnT > 0))) return this.end(false, this.players.length > 1 ? 'The whole team went down' : 'Killed in action');
+    if (this.def.timeLimit && !this.items.some(i => i.main && i.taken)) {
+      const left = this.def.timeLimit - this.t;
+      if (left <= 0) return this.end(false, this.def.timeFail || 'Out of time');
+      for (const w of [120, 60, 30, 10]) if (left < w && !(this.warned || (this.warned = {}))[w]) { this.warned[w] = true; this.announce(w >= 60 ? `${w / 60} minute${w > 60 ? 's' : ''} left` : `${w} seconds!`, 1.6, true); this.sfx('tick', 0.7); }
+    }
+    if (this.def.mode === 'heist') { if (this.players.some(P => P.alive && P.item && this.level.isExtract(P.x, P.y))) this.end(true, this.def.winWhy || `Delivered ${this.items.find(i => i.main)?.name || 'the goods'}`); return; }
     const total = this.airmen.length;
     if (S.lost > total - this.def.mustSave) return this.end(false, 'Too many airmen lost');
     const pending = this.airmen.filter(a => a.alive && a.state !== 'extracted' && a.state !== 'boarding').length;
@@ -192,17 +303,18 @@ export class Game {
   end(won, why) {
     if (this.state !== 'play') return;
     this.state = won ? 'won' : 'lost';
-    sfx(won ? 'win' : 'lose', 0.9);
+    this.sfx(won ? 'win' : 'lose', 0.9);
     setTimeout(() => this.hooks.onEnd(won, why, this.stats, this.t), won ? 900 : 1400);
   }
 
   // ------------------------------------------------------------------ player
-  updatePlayer(dt, inp) {
-    const P = this.player, L = this.level;
+  updatePlayer(dt, inp, P = this.player) {
+    const L = this.level;
     if (!P.alive) { P.cook = null; return; }
     const { acts } = inp;
     const mlen = Math.hypot(inp.mx, inp.my);
-    const W0 = WEAPONS[this.gun.id];
+    const W0 = WEAPONS[P.guns[P.wi].id];
+    P.aiming = !!inp.aiming;
 
     // aiming (with gentle aim assist on touch)
     if (inp.aiming && (inp.ax || inp.ay)) {
@@ -229,27 +341,33 @@ export class Game {
       P.steady = Math.min(W0.steady || 0.5, (P.steady || 0) + dt * rate);
     } else if (!inp.firing) P.steady = Math.max(0, (P.steady || 0) - dt * 3);
 
+    // the box: anything loud or busy and you stand up out of it
+    if (P.boxed && (inp.firing || inp.fireEdge || acts.has('roll') || acts.has('nadeStart') || acts.has('takedown') || acts.has('crack') || acts.has('tamper') || acts.has('take'))) this.unbox(P);
+    if (P.boxed) P.steady = 0;
+    P.gadgetCd = Math.max(0, (P.gadgetCd || 0) - dt);
+    if (acts.has('gadget') && P.gadgetCd <= 0) this.useGadget(P, inp);
+
     // silent takedown from behind
     P.tdT = Math.max(0, (P.tdT || 0) - dt);
-    this.tdTarget = P.rollT <= 0 && !P.cook ? this.findTakedown() : null;
-    if (acts.has('takedown') && this.tdTarget) this.takedown(this.tdTarget);
-    this.takeTarget = this.tdTarget ? null : this.findTakeable();
-    if (acts.has('take') && this.takeTarget) this.takeWeapon(this.takeTarget);
+    P.tdTarget = P.rollT <= 0 && !P.cook ? this.findTakedown(P) : null;
+    if (acts.has('takedown') && P.tdTarget) this.takedown(P.tdTarget, P);
+    P.takeTarget = P.tdTarget ? null : this.findTakeable(P);
+    if (acts.has('take') && P.takeTarget) this.takeWeapon(P.takeTarget, P);
 
     // dive / roll
     P.rollCd -= dt;
     if (acts.has('roll') && P.rollCd <= 0 && P.rollT <= 0 && P.tdT <= 0) {
       const a = mlen > 0.2 ? Math.atan2(inp.my, inp.mx) : P.angle;
       P.rdx = Math.cos(a); P.rdy = Math.sin(a); P.rollT = 0.34; P.rollCd = 0.85;
-      sfx('roll', 0.7); this.dust(P.x, P.y, 6);
+      this.sfx('roll', 0.7); this.dust(P.x, P.y, 6);
     }
     let vx, vy;
     if (P.tdT > 0) { // lunge into the takedown
-      const t = this.tdVictim; vx = vy = 0;
+      const t = P.tdVictim; vx = vy = 0;
       if (t) { const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy); if (d > 0.55) { vx = dx / d * 5; vy = dy / d * 5; } }
     } else if (P.rollT > 0) { P.rollT -= dt; vx = P.rdx * 8.5; vy = P.rdy * 8.5; }
     else {
-      const sp = 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
+      const sp = P.boxed ? 2.3 : 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
       vx = inp.mx * sp; vy = inp.my * sp;
     }
     const slow = L.slowAt(P.x, P.y); vx *= slow; vy *= slow;
@@ -260,11 +378,11 @@ export class Game {
 
     // weapons
     if (acts.has('swap')) {
-      P.wi = 1 - P.wi; P.reload = 0; P.fireCd = 0.25; P.steady = 0; sfx('click', 0.8);
-      this.hooks.message(WEAPONS[this.gun.id].name, 0.9);
+      P.wi = 1 - P.wi; P.reload = 0; P.fireCd = 0.25; P.steady = 0; this.sfx('click', 0.8);
+      this.announce(WEAPONS[P.guns[P.wi].id].name, 0.9);
     }
-    const g = this.gun, W = WEAPONS[g.id];
-    if (acts.has('reload')) this.startReload(true);
+    const g = P.guns[P.wi], W = WEAPONS[g.id];
+    if (acts.has('reload')) this.startReload(true, 0, P);
     P.fireCd -= dt;
     if (P.reload > 0) {
       P.reload -= dt;
@@ -287,26 +405,26 @@ export class Game {
         this.fire(P, W, P.angle, (mlen > 0.2 ? 1.35 : 1) * (1 - st * (W.steady ? 1 : 0.6)) * (1 + P.bloom * 6), crit);
         P.bloom = Math.min(0.6, P.bloom + (W.bloom || 0));
         P.steady = W.semi ? 0 : st * 0.6;
-        if (W.bolt && g.mag > 0) setTimeout(() => sfx('bolt', 0.6), 260);
+        if (W.bolt && g.mag > 0) setTimeout(() => this.sfx('bolt', 0.6, P.x, P.y), 260);
         this.stats.shots++;
         if (g.mag === 0) {
-          if (W.ping) { setTimeout(() => sfx('ping', 0.9), 60); this.ejectClip(P); }
-          this.startReload(false, 0.2);
+          if (W.ping) { setTimeout(() => this.sfx('ping', 0.9, P.x, P.y), 60); this.ejectClip(P.x, P.y, P.angle); }
+          this.startReload(false, 0.2, P);
         }
-      } else { sfx('click', 0.6); P.fireCd = 0.3; this.startReload(false); }
+      } else { this.sfx('click', 0.6); P.fireCd = 0.3; this.startReload(false, 0, P); }
     }
 
     // grenades: hold to cook (pin pulled, fuse running), drag to place, release to throw
     if (acts.has('nadeStart') && !P.cook && P.rollT <= 0) {
-      if (P.grenades > 0) { P.grenades--; P.cook = { t: 0, tick: 0 }; sfx('pin', 0.8); if (P.disguised && P.watched) this.blowCover('A guard saw the grenade'); }
-      else this.hooks.message('No grenades', 0.8);
+      if (P.grenades > 0) { P.grenades--; P.cook = { t: 0, tick: 0 }; this.sfx('pin', 0.8); if (P.disguised && P.watched) this.blowCover('A guard saw the grenade'); }
+      else this.announce('No grenades', 0.8);
     }
     if (P.cook) {
       P.cook.t += dt;
-      P.cook.target = inp.nadeTarget || this.defaultNadeTarget(inp.touch);
-      if (P.cook.t - P.cook.tick > (FUSE - P.cook.t < 1 ? 0.25 : 0.5)) { P.cook.tick = P.cook.t; sfx('tick', 0.5); }
+      P.cook.target = inp.nadeTarget || this.defaultNadeTarget(inp.touch, P);
+      if (P.cook.t - P.cook.tick > (FUSE - P.cook.t < 1 ? 0.25 : 0.5)) { P.cook.tick = P.cook.t; this.sfx('tick', 0.5); }
       if (P.cook.t >= FUSE) {
-        P.cook = null; this.hooks.message('Cooked it too long!', 1.4);
+        P.cook = null; this.announce('Cooked it too long!', 1.4);
         this.explode(P.x + Math.cos(P.angle) * 0.4, P.y + Math.sin(P.angle) * 0.4, 1);
       } else if (acts.has('nadeThrow')) {
         const tgt = P.cook.target;
@@ -322,7 +440,7 @@ export class Game {
       for (const e of this.actors) {
         if (e.kind !== 'enemy' || !e.alive || e.type === 'dog' || e.scared) continue;
         const d = dist(e, P); if (d > 8) continue;
-        if ((Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.2 || d < 1.6) && L.los(e.x, e.y, P.x, P.y)) {
+        if ((Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.2 || d < 1.6) && this.sees(e, P)) {
           watched = true; if (d < 1.5 && e.type === 'officer') nearOfficer = true;
         }
       }
@@ -339,6 +457,44 @@ export class Game {
       P.cover = sus ? P.cover - sus * dt : Math.min(1, P.cover + 0.04 * dt);
       if (P.cover <= 0) this.blowCover('You drew too much attention');
     }
+    // wait-for-signal: at the exit, call the hidden airmen
+    P.canSignal = this.escortMode === 'wait' && P.alive && !!this.extractCenter && this.airmen.some(a => a.alive && a.state === 'hiding') &&
+      (this.level.isExtract(P.x, P.y) || Math.hypot(P.x - this.extractCenter.x, P.y - this.extractCenter.y) < 4.5);
+    if (acts.has('signal') && P.canSignal) {
+      for (const a of this.airmen) if (a.alive && a.state === 'hiding') { a.state = 'running'; this.say(a, 'Going!', '#c9f0ff'); }
+      this.sfx('whistle', 0.5, P.x, P.y); this.announce('Signal given — cover them!', 1.6, true);
+    }
+    // field radios: tamper to jam their reinforcements and send guards off on fake orders
+    P.radioTarget = null;
+    if (P.alive && !P.tamper) for (const r of this.radios) if (!r.tampered && !r.dead && Math.hypot(r.x - P.x, r.y - P.y) < 1.3) { P.radioTarget = r; break; }
+    if (acts.has('tamper') && P.radioTarget && !P.tamper) { P.tamper = P.radioTarget; this.sfx('click', 0.6); }
+    if (P.tamper) {
+      const r = P.tamper;
+      if (Math.hypot(r.x - P.x, r.y - P.y) > 1.6 || inp.firing || r.dead || r.tampered) { P.tamper = null; if (!r.tampered) { r.prog = 0; this.announce('Interrupted', 0.8); } }
+      else {
+        r.prog += dt / TAMPER;
+        if (Math.random() < dt * 9) this.sfx('morse', 0.3, r.x, r.y);
+        if (r.prog >= 1) { r.prog = 1; P.tamper = null; this.tamperRadio(r, P); }
+      }
+    }
+    // objectives: stand by the safe / files, tap to start, stay close until done
+    P.itemTarget = null;
+    if (P.alive) for (const it of this.items) if (!it.taken && Math.hypot(it.x - P.x, it.y - P.y) < 1.2) { P.itemTarget = it; break; }
+    if (acts.has('crack') && P.itemTarget && !P.crack) { P.crack = P.itemTarget; this.sfx('click', 0.6); }
+    if (P.crack) {
+      const it = P.crack;
+      if (Math.hypot(it.x - P.x, it.y - P.y) > 1.5 || inp.firing) { P.crack = null; it.prog = 0; this.announce('Interrupted', 0.8); }
+      else {
+        it.prog += dt;
+        if (Math.random() < dt * 6) this.sfx('tick', 0.25);
+        if (it.prog >= it.time) {
+          it.taken = true; P.crack = null; this.sfx('pickup', 0.9);
+          if (it.main) { P.item = it.name; this.announce(`Got ${it.name} — get to the exit!`, 2, true); }
+          else { this.stats.bonusItem = true; this.announce(`Took ${it.name}`, 1.4, true); }
+          this.fxText(it.main ? 'SECURED' : '+BONUS', it.x, it.y, '#ffd36e');
+        }
+      }
+    }
     if (acts.has('papers') && this.papersCheck && this.papersCheck.checking === P) this.papersCheck.papersOk = true;
 
     // slow health regen when out of the fight for a bit
@@ -346,8 +502,7 @@ export class Game {
   }
 
   // where a grenade lands if you just tap the button: the enemy you're facing, or 7 tiles ahead
-  defaultNadeTarget(assist) {
-    const P = this.player;
+  defaultNadeTarget(assist, P = this.player) {
     let dd = 7;
     if (assist) {
       let best = 0.45;
@@ -360,9 +515,107 @@ export class Game {
     return { x: P.x + Math.cos(P.angle) * dd, y: P.y + Math.sin(P.angle) * dd };
   }
 
+  // ------------------------------------------------------------------ gadgets
+  useGadget(P, inp) {
+    P.gadgetCd = 0.45;
+    if (P.gadget === 'smoke') {
+      if (P.gadgetUses <= 0) return this.announce('Out of smoke', 0.9);
+      if (P.cook || P.rollT > 0) return;
+      P.gadgetUses--;
+      const t = inp.nadeTarget || this.defaultNadeTarget(inp.touch, P);
+      P.angle = Math.atan2(t.y - P.y, t.x - P.x);
+      this.throwGrenade(P, t, 1.2).smoke = true;
+      this.sfx('pin', 0.6);
+      if (P.disguised && P.watched) this.blowCover('A guard saw you throw something');
+      return;
+    }
+    // the box
+    if (P.boxed) return this.unbox(P);
+    if (P.rollT > 0 || P.cook || P.crack || P.tamper || P.tdT > 0) return;
+    P.boxed = 1; P.steady = 0; P.reload = Math.max(P.reload, 0);
+    this.sfx('box', 0.8, P.x, P.y); this.dust(P.x, P.y, 4);
+    if (!this.stats.boxed) { this.stats.boxed = true; this.announce('In the box. Keep still and they look right past you.', 2.2); }
+  }
+  unbox(P) {
+    if (!P.boxed) return;
+    P.boxed = 0; this.sfx('box', 0.6, P.x, P.y); this.dust(P.x, P.y, 5);
+  }
+  boxStill(P) { return P.boxed && Math.hypot(P.vx || 0, P.vy || 0) < 0.3; }
+
+  // a cloud of smoke between two points blocks sight
+  smokeBlocks(ax, ay, bx, by) {
+    for (const c of this.smokes) {
+      if (c.r < 0.7) continue;
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((c.x - ax) * dx + (c.y - ay) * dy) / l2));
+      if (Math.hypot(ax + dx * t - c.x, ay + dy * t - c.y) < c.r * 0.85) return true;
+    }
+    return false;
+  }
+  sees(a, b) { return this.level.los(a.x, a.y, b.x, b.y) && !this.smokeBlocks(a.x, a.y, b.x, b.y); }
+  popSmoke(x, y) {
+    this.smokes.push({ x, y, r: 0.4, life: 11 });
+    this.sfx('hiss', 0.9, x, y); this.fxSmoke(x, y);
+    this.makeNoise(x, y, 3);
+  }
+  fxSmoke(x, y) {
+    for (let i = 0; i < 16; i++) {
+      const a = rand(0, TAU), s = rand(1, 3.5);
+      this.parts.push({ kind: 'smoke', x, y, z: 0.2, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rand(0.3, 0.9), life: rand(1.2, 2), max: 2, size: rand(0.3, 0.5), grow: 0.5, drag: 2, shade: rand(175, 205) });
+    }
+  }
+  updateSmokes(dt) {
+    for (const c of this.smokes) {
+      c.life -= dt;
+      c.r = c.life > 2 ? Math.min(2.7, c.r + dt * 2.2) : Math.max(0, c.r - dt * 1.2);
+    }
+    this.smokes = this.smokes.filter(c => c.life > 0);
+  }
+
+  // ------------------------------------------------------------------ radios
+  tamperRadio(r, P) {
+    r.tampered = true; this.stats.radios = (this.stats.radios || 0) + 1;
+    this.sfx('static', 0.9, r.x, r.y);
+    let n = 0;
+    const lure = r.def && r.def.lure;
+    if (lure) {
+      const pool = this.actors.filter(e => e.kind === 'enemy' && e.alive && e.state === 'idle' && !e.lured && !['mg', 'dog', 'checker'].includes(e.type))
+        .sort((a, b) => dist(a, r) - dist(b, r)).slice(0, 3);
+      for (const e of pool) {
+        e.lured = 1; e.lureTo = { x: lure[0] + 0.5, y: lure[1] + 0.5 }; e.patrol = null; e.wander = null; n++;
+      }
+      if (pool[0]) setTimeout(() => { if (pool[0].alive && pool[0].lured) this.say(pool[0], ['Jawohl! Sofort!', (r.def.de || 'Zum Tor') + '? Jetzt?', 'Na gut...'][(Math.random() * 3) | 0], '#ffd27a'); }, 700);
+      if (pool[1]) setTimeout(() => { if (pool[1].alive && pool[1].lured) this.say(pool[1], 'Schon wieder?', '#ffd27a'); }, 1900);
+    }
+    this.fxText(n ? '📻 FAKE ORDERS SENT' : '📻 RADIO JAMMED', r.x, r.y, '#8fd3ff');
+    this.announce(n ? `Fake orders sent — ${n} guard${n > 1 ? 's' : ''} pulled to ${r.def.name || 'the far post'}. Radio jammed.` : 'Radio jammed — they can\'t call for help', 2.6, true);
+  }
+  // the alarm went up: a working radio calls in a truck-load of reinforcements
+  callReinforcements() {
+    if (!this.reinf || this.reinf.called) return;
+    this.reinf.called = true;
+    const working = this.radios.some(r => !r.tampered && !r.dead);
+    if (working) {
+      this.reinf.t = this.t + 8;
+      const r = this.radios.find(r => !r.tampered && !r.dead);
+      this.sfx('static', 0.8, r.x, r.y);
+      this.announce('Their radio is calling for reinforcements!', 2.4, true);
+    } else this.announce('Their radio is dead — no reinforcements coming', 2.2, true);
+  }
+  reinforce() {
+    const [x, y] = this.reinf.at; this.reinf.t = 0;
+    this.announce('Reinforcements!', 1.6, true);
+    this.sfx('whistle', 0.9, x, y);
+    ['U', 'E', 'U'].forEach((c, i) => {
+      this.spawn({ c, x: x + (i - 1) * 0.8, y: y + rand(-0.3, 0.3) });
+      const e = this.actors.pop(); this.level.resolve(e); this.addActor(e);
+      e.reinf = true; e.angle = e.look0 = Math.PI / 2;
+      this.alert(e); e.alertDelay = -1;
+    });
+  }
+
   // ------------------------------------------------------------------ takedowns
-  findTakedown() {
-    const P = this.player;
+  findTakedown(P = this.player) {
     let best = null, bd = 1.25;
     for (const e of this.actors) {
       if (e.kind !== 'enemy' || !e.alive || e.type === 'dog') continue;
@@ -373,37 +626,36 @@ export class Game {
       if (behind && unaware) { best = e; bd = d; }
     }
     // grace window so the prompt doesn't flicker while a guard glances around
-    if (best) { this.tdLast = best; this.tdGraceT = this.t; }
-    else if (this.tdLast && this.tdLast.alive && this.t - this.tdGraceT < 0.6 && dist(P, this.tdLast) < 1.5 &&
-             (this.tdLast.state === 'idle' || !this.tdLast.seesP)) best = this.tdLast;
+    if (best) { P.tdLast = best; P.tdGraceT = this.t; }
+    else if (P.tdLast && P.tdLast.alive && this.t - P.tdGraceT < 0.6 && dist(P, P.tdLast) < 1.5 &&
+             (P.tdLast.state === 'idle' || !P.tdLast.seesP)) best = P.tdLast;
     return best;
   }
-  takedown(e) {
-    const P = this.player;
+  takedown(e, P = this.player) {
     if (P.disguised) for (const o of this.actors) {
       if (o === e || o.kind !== 'enemy' || !o.alive || o.type === 'dog') continue;
       const d = dist(o, P);
       if (d < 8 && (Math.abs(angDiff(o.angle, Math.atan2(P.y - o.y, P.x - o.x))) < 1.2 || d < 1.6) && this.level.los(o.x, o.y, P.x, P.y)) { this.blowCover('Someone saw the takedown'); break; }
     }
-    P.tdT = 0.4; this.tdVictim = e; P.angle = Math.atan2(e.y - P.y, e.x - P.x); P.steady = 0;
+    P.tdT = 0.4; P.tdVictim = e; P.angle = Math.atan2(e.y - P.y, e.x - P.x); P.steady = 0;
     e.flash = 0.15; e.alive = false; e.deadAngle = P.angle; e.silent = true;
     this.stats.kills++; this.stats.takedowns++;
-    sfx('stab', 0.8); sfx('thud', 0.5, e.x, e.y);
+    this.sfx('stab', 0.8); this.sfx('thud', 0.5, e.x, e.y);
     this.blood(e.x, e.y, Math.cos(P.angle), Math.sin(P.angle), 4);
     this.decal('blood', e.x + Math.cos(P.angle) * 0.3, e.y + Math.sin(P.angle) * 0.3, 0.45);
-    this.texts.push({ text: 'SILENT TAKEDOWN', x: e.x, y: e.y, z: 1.4, life: 1.1, max: 1.1, color: '#e8f5c8', rise: true });
-    this.parts.push({ kind: 'slash', x: P.x, y: P.y, z: 0.9, a: P.angle, life: 0.22, max: 0.22, size: 0.9 });
+    this.fxText('SILENT TAKEDOWN', e.x, e.y, '#e8f5c8');
+    this.fxSlash(P.x, P.y, P.angle);
     this.dropLoot(e);
     this.makeNoise(e.x, e.y, 1.5);
   }
 
-  startReload(manual, delay = 0) {
-    const P = this.player, g = this.gun, W = WEAPONS[g.id];
+  startReload(manual, delay = 0, P = this.player) {
+    const g = P.guns[P.wi], W = WEAPONS[g.id];
     if (P.reload > 0 || g.mag >= W.mag) return;
-    if (g.reserve <= 0) { if (manual) this.hooks.message('Out of ammo', 0.8); return; }
-    if (W.emptyOnly && g.mag > 0) { if (manual) this.hooks.message('Garand reloads when the clip is empty', 1.2); return; }
+    if (g.reserve <= 0) { if (manual) this.announce('Out of ammo', 0.8); return; }
+    if (W.emptyOnly && g.mag > 0) { if (manual) this.announce('Garand reloads when the clip is empty', 1.2); return; }
     P.reload = W.reload + delay;
-    setTimeout(() => sfx('reload', 0.6), delay * 1000);
+    setTimeout(() => this.sfx('reload', 0.6, P.x, P.y), delay * 1000);
   }
 
   // ------------------------------------------------------------------ shooting
@@ -417,18 +669,13 @@ export class Game {
       const sp = W.speed * (W.pellets ? rand(0.85, 1.1) : 1);
       this.bullets.push({ x: mx, y: my, px: mx, py: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
         dmg: W.dmg * (crit ? (W.crit || 2) : 1), team: sh.team, owner: sh, travel: 0, range: W.range * (crit ? 1.5 : 1) * (W.pellets ? rand(0.8, 1.1) : 1), lowTile: -1, alive: true, crit });
+      if (this.netEvents) { const b = this.bullets[this.bullets.length - 1]; this.netEvents.push(['b', +mx.toFixed(2), +my.toFixed(2), +b.vx.toFixed(1), +b.vy.toFixed(1), +b.range.toFixed(1), b.team, crit ? 1 : 0]); }
     }
-    if (crit) this.lights.push({ x: mx, y: my, life: 0.1, max: 0.1, r: 4.5 });
-    // muzzle flash + light + casing
-    if (!W.silent) {
-      this.lights.push({ x: mx, y: my, life: 0.06, max: 0.06, r: W.pellets ? 4 : 3.2 });
-      this.parts.push({ kind: 'muzzle', x: mx, y: my, z: 0.85, a: angle, life: 0.05, max: 0.05, size: W.pellets ? 0.7 : 0.5 });
-    } else this.dust(mx, my, 1, 0.85);
-    if (Math.random() < 0.8) this.parts.push({ kind: 'casing', x: sh.x + Math.cos(angle + 1.6) * 0.2, y: sh.y + Math.sin(angle + 1.6) * 0.2, z: 0.8,
-      vx: Math.cos(angle + 1.7) * rand(1.5, 3), vy: Math.sin(angle + 1.7) * rand(1.5, 3), vz: rand(1.5, 3), life: 1, max: 1, size: 0.06, a: rand(0, TAU) });
-    sfx(W.snd, sh.kind === 'player' ? 0.75 : 0.9, sh.x, sh.y);
+    this.fxShot(mx, my, sh.x, sh.y, angle, W.silent ? 1 : 0, W.pellets ? 1 : 0, crit ? 1 : 0, sh.kind === 'player' ? sh.id : -1,
+      W.silent ? 0.02 : W.semi ? 0.12 : W.bloom > 0.1 ? 0.09 : 0.05);
+    this.sfx(W.snd, sh.kind === 'player' ? 0.75 : 0.9, sh.x, sh.y);
     if (sh.kind === 'player' && sh.disguised) { if (!W.silent) this.blowCover('Gunshots!'); else if (sh.watched) this.blowCover('A guard saw you shoot'); }
-    if (sh.kind === 'player') { this.makeNoise(sh.x, sh.y, W.noise); this.cam.shake = Math.max(this.cam.shake, W.silent ? 0.02 : W.semi ? 0.12 : W.bloom > 0.1 ? 0.09 : 0.05); }
+    if (sh.kind === 'player') this.makeNoise(sh.x, sh.y, W.noise);
     else this.makeNoise(sh.x, sh.y, 6);
   }
 
@@ -447,12 +694,12 @@ export class Game {
         }
         for (const a of this.actors) {
           if (!a.alive || a.team === b.team || a === b.owner) continue;
-          if (a.kind === 'airman' && a.state !== 'follow') continue;
+          if (a.kind === 'airman' && !exposed(a)) continue;
           if (a.scared || a.kind === 'civ') continue;
           if (a.kind === 'player' && a.rollT > 0) continue; // i-frames while diving
           const dx = a.x - b.x, dy = a.y - b.y, rr = a.r + 0.07;
           if (dx * dx + dy * dy < rr * rr) {
-            if (b.crit && a.kind === 'enemy') this.texts.push({ text: 'PERFECT SHOT', x: a.x, y: a.y, z: 1.4, life: 1, max: 1, color: '#ffd36e', rise: true });
+            if (b.crit && a.kind === 'enemy') this.fxText('PERFECT SHOT', a.x, a.y, '#ffd36e');
             this.damage(a, b.dmg, b.owner, b.vx, b.vy); b.alive = false; break;
           }
         }
@@ -461,7 +708,7 @@ export class Game {
           if (!br.alive) continue;
           if ((br.x - b.x) ** 2 + (br.y - b.y) ** 2 < br.r * br.r) {
             br.hp -= b.dmg; b.alive = false; this.sparks(b.x, b.y, 0.6, 5);
-            sfx('ric', 0.6, b.x, b.y);
+            this.sfx('ric', 0.6, b.x, b.y);
             if (br.hp <= 0) { br.alive = false; this.pendingBlasts.push({ x: br.x, y: br.y, t: 0.05, power: 1.15 }); }
             break;
           }
@@ -478,7 +725,7 @@ export class Game {
     if (ch === 'H' || ch === 'T') this.leaves(b.x, b.y, z);
     else this.sparks(b.x, b.y, z, 4);
     this.dust(b.x - b.vx * 0.004, b.y - b.vy * 0.004, 2, z);
-    if (Math.random() < 0.18) sfx('ric', 0.5, b.x, b.y);
+    if (Math.random() < 0.18) this.sfx('ric', 0.5, b.x, b.y);
   }
 
   damage(a, dmg, src, vx = 0, vy = 0) {
@@ -487,9 +734,10 @@ export class Game {
     const sl = Math.hypot(vx, vy) || 1;
     if (a.kind === 'player') {
       a.hp -= dmg; a.lastHurt = this.t;
-      if (src) this.hurtDirs.push({ a: Math.atan2(src.y - a.y, src.x - a.x), life: 1.2 });
-      this.cam.shake = Math.max(this.cam.shake, 0.18);
-      sfx('hurt', 0.8); this.blood(a.x, a.y, vx / sl, vy / sl, 4);
+      const ang = src ? Math.atan2(src.y - a.y, src.x - a.x) : null;
+      if (a === this.player) this.hurtFx(ang);
+      else if (this.netEvents) this.netEvents.push(['h', a.netId, ang]);
+      this.blood(a.x, a.y, vx / sl, vy / sl, 4);
       if (a.hp <= 0) { a.hp = 0; a.alive = false; this.blood(a.x, a.y, 0, 0, 12); this.decal('blood', a.x, a.y, 0.7); }
       return;
     }
@@ -497,13 +745,13 @@ export class Game {
       a.hp -= dmg * 0.5; this.blood(a.x, a.y, vx / sl, vy / sl, 3);
       if (a.hp <= 0) {
         a.alive = false; a.state = 'dead'; this.stats.lost++;
-        this.hooks.message('Airman down!', 1.5); this.decal('blood', a.x, a.y, 0.6);
+        this.announce('Airman down!', 1.5); this.decal('blood', a.x, a.y, 0.6);
       }
       return;
     }
     if (a.type === 'dog') {
       a.hp -= dmg; a.flash = 0.15;
-      if (src && src.team === 0) { this.stats.hits++; this.hitMark = 0.12; }
+      if (src && src.team === 0) { this.stats.hits++; this.hitFor(src); }
       if (a.hp <= 0 && !a.scared) this.scareDog(a);
       else if (a.state !== 'alert') this.alert(a);
       return;
@@ -511,15 +759,24 @@ export class Game {
     // enemy
     a.hp -= dmg;
     a.x += vx / sl * 0.08; a.y += vy / sl * 0.08; this.level.resolve(a);
-    if (src && src.team === 0) { this.stats.hits++; sfx('hit', 0.5); this.hitMark = 0.12; }
+    if (src && src.team === 0) { this.stats.hits++; this.hitFor(src); }
     this.blood(a.x, a.y, vx / sl, vy / sl, 5);
     if (a.state !== 'alert') { this.alert(a); a.angle = Math.atan2(-vy, -vx); }
     if (a.hp <= 0) {
-      a.alive = false; this.stats.kills++; sfx('thud', 0.7, a.x, a.y);
+      a.alive = false; this.stats.kills++; this.sfx('thud', 0.7, a.x, a.y);
       a.deadAngle = Math.atan2(vy, vx);
       this.decal('blood', a.x + vx / sl * 0.3, a.y + vy / sl * 0.3, 0.55);
       this.dropLoot(a);
     }
+  }
+
+  hurtFx(ang) {
+    if (ang !== null && ang !== undefined) this.hurtDirs.push({ a: ang, life: 1.2 });
+    this.cam.shake = Math.max(this.cam.shake, 0.18); playSfx('hurt', 0.8);
+  }
+  hitFor(src) {
+    if (src === this.player) { playSfx('hit', 0.5); this.hitMark = 0.12; }
+    else if (src && src.netId && this.netEvents) this.netEvents.push(['hm', src.netId]);
   }
 
   makeNoise(x, y, radius) {
@@ -536,11 +793,14 @@ export class Game {
 
   alert(e) {
     if (e.state === 'alert' || !e.alive) return;
-    if (this.player.disguised) this.blowCover(e.type === 'dog' ? 'The dog smelled the airmen' : 'The alarm was raised');
+    if (!this.stats.alarm && this.state === 'play') { this.stats.alarm = true; if (this.def.mode === 'heist') this.announce('The alarm is up!', 1.4, true); this.callReinforcements(); }
+    e.lured = 0;
+    if (e.type !== 'dog') { const P = this.nearestPlayer(e); if (P.boxed && dist(P, e) < 12) { this.sfx('sting', 0.9, e.x, e.y); this.say(e, '!', '#ff4a3a'); } }
+    if (this.players.some(p => p.disguised)) this.blowCover(e.type === 'dog' ? 'The dog smelled the airmen' : 'The alarm was raised');
     e.state = 'alert'; e.aware = 1; e.reactT = rand(0.35, 0.7); e.alertT = this.t;
     if (e.type === 'dog') { this.bark(e); }
     else if (Math.random() < 0.35) this.say(e, SHOUTS[(Math.random() * SHOUTS.length) | 0], '#ffd27a');
-    if (e.type === 'officer') { sfx('whistle', 0.9, e.x, e.y); this.say(e, '*WHISTLE*', '#ffd27a'); }
+    if (e.type === 'officer') { this.sfx('whistle', 0.9, e.x, e.y); this.say(e, '*WHISTLE*', '#ffd27a'); }
     const R = e.type === 'officer' ? 15 : e.type === 'dog' ? 10 : 7;
     for (const o of this.actors) {
       if (o.kind !== 'enemy' || !o.alive || o.state === 'alert' || o === e) continue;
@@ -551,30 +811,41 @@ export class Game {
   // ------------------------------------------------------------------ enemies
   updateEnemy(e, dt) {
     if (e.type === 'dog') return this.updateDog(e, dt);
-    if (e.type === 'checker' && this.player.disguised) return this.updateChecker(e, dt);
-    const L = this.level, P = this.player, st = e.st;
+    if (e.type === 'checker' && this.players.some(p => p.disguised)) return this.updateChecker(e, dt);
+    const L = this.level, P = this.nearestPlayer(e), st = e.st;
     e.fireCd -= dt; e.reactT -= dt; e.retargetT -= dt;
     if (e.alertDelay > 0) { e.alertDelay -= dt; if (e.alertDelay <= 0) this.alert(e); }
 
     if (e.retargetT <= 0) {
       e.retargetT = 2; e.tgt = P;
       for (const a of this.airmen) {
-        if (a.alive && a.state === 'follow' && dist(e, a) < dist(e, P) - 1 && Math.random() < 0.3) e.tgt = a;
+        if (a.alive && exposed(a) && dist(e, a) < dist(e, P) - 1 && Math.random() < 0.3) e.tgt = a;
       }
     }
-    let T = e.tgt && e.tgt.alive && (e.tgt === P || e.tgt.state === 'follow') ? e.tgt : P;
+    let T = e.tgt && e.tgt.alive && (e.tgt === P || exposed(e.tgt)) ? e.tgt : P;
     if (!P.alive) T = null;
     const dx = T ? T.x - e.x : 0, dy = T ? T.y - e.y : 0, d = Math.hypot(dx, dy);
     const toT = Math.atan2(dy, dx);
     const vision = st.vision * (this.night ? 0.72 : 1);
-    const canSee = !!T && d < vision && L.los(e.x, e.y, T.x, T.y);
+    let canSee = !!T && d < vision && this.sees(e, T);
+    // a still box is invisible — unless this guard is in a fight and only just lost sight of you
+    if (canSee && T === P && this.boxStill(P) && (e.state !== 'alert' || e.lostT > 1.5)) {
+      canSee = false;
+      if (e.state === 'idle' && !e.boxQuip && d < 3 && Math.abs(angDiff(e.angle, toT)) < 1.1) { e.boxQuip = 1; this.say(e, ['Hm? Eine Kiste.', 'Wer hat die Kiste hier...?', 'Nur eine Kiste.'][(Math.random() * 3) | 0], '#ffd27a'); }
+    }
     e.seesP = canSee && T === P && (e.state === 'alert' || Math.abs(angDiff(e.angle, toT)) < 1.1);
 
     let mvx = 0, mvy = 0, spd = st.speed;
 
     if (e.state === 'idle') {
       // idle: look around, smg troopers wander a bit, patrols walk their beat
-      if (e.patrol) {
+      if (e.lured) {
+        // answering fake orders over the radio: off to the far post, and gone
+        const f = L.fieldDir(L.fieldTo(e.lureTo.x, e.lureTo.y), e.x, e.y);
+        if (!f || Math.hypot(e.lureTo.x - e.x, e.lureTo.y - e.y) < 1.2) { e.alive = false; e.hidden = true; e.found = true; e.gone = true; e.lured = 0; return; }
+        mvx = f.x; mvy = f.y; spd = 2.3;
+        e.angle += angDiff(e.angle, Math.atan2(f.y, f.x)) * Math.min(1, dt * 6); e.look0 = e.angle;
+      } else if (e.patrol) {
         const pt = e.patrol, goal = pt.pts[pt.i];
         if (pt.wait > 0) { pt.wait -= dt; e.angle += angDiff(e.angle, pt.look) * Math.min(1, dt * 3); }
         else {
@@ -591,7 +862,7 @@ export class Game {
         for (const o of this.actors) {
           if (o.kind !== 'enemy' || o.alive || o.found || o.deadT < 0.6) continue;
           const bd = Math.hypot(o.x - e.x, o.y - e.y);
-          if (bd < vision * 0.8 && Math.abs(angDiff(e.angle, Math.atan2(o.y - e.y, o.x - e.x))) < 1.1 && L.los(e.x, e.y, o.x, o.y)) {
+          if (bd < vision * 0.8 && Math.abs(angDiff(e.angle, Math.atan2(o.y - e.y, o.x - e.x))) < 1.1 && this.sees(e, o)) {
             o.found = true; this.say(e, BODY_SHOUTS[(Math.random() * BODY_SHOUTS.length) | 0], '#ffd27a');
             this.alert(e); e.angle = Math.atan2(o.y - e.y, o.x - e.x);
             break;
@@ -612,7 +883,13 @@ export class Game {
           else { mvx = wx / wl; mvy = wy / wl; spd = 1.1; e.angle = Math.atan2(wy, wx); e.look0 = e.angle; }
         }
       }
-      if (canSee && T === P && !P.disguised) {
+      if (canSee && T === P && P.boxed) {
+        // a box that walks: they notice, slowly. Freeze and it's just a box again.
+        if (Math.abs(angDiff(e.angle, toT)) < 1.1) {
+          e.aware += dt * (d < 4 ? 1.1 : 0.35);
+          if (e.aware > 0.3 && !e.boxQuip2) { e.boxQuip2 = 1; this.say(e, 'Eine Kiste... die läuft?', '#ffd27a'); }
+        } else e.aware -= dt * 0.2;
+      } else if (canSee && T === P && !P.disguised) {
         const inFov = Math.abs(angDiff(e.angle, toT)) < (e.type === 'mg' ? 0.8 : 1.1);
         const pSpeed = Math.hypot(P.vx, P.vy);
         if (inFov) e.aware += dt * (d < 4 ? 3 : 0.5 + 1.8 * (vision - d) / vision) * (P.rollT > 0 ? 0.6 : 1);
@@ -673,11 +950,12 @@ export class Game {
 
   // ------------------------------------------------------------------ disguise
   blowCover(reason) {
-    const P = this.player;
-    if (!P.disguised) return;
-    P.disguised = false; P.cover = 0; this.stats.blown = true; this.papersCheck = null;
-    this.hooks.message(`COVER BLOWN — ${reason}`, 2.6);
-    sfx('whistle', 0.9);
+    if (!this.players.some(p => p.disguised)) return;
+    for (const p of this.players) { p.disguised = false; p.cover = 0; }
+    const P = this.cur || this.player;
+    this.stats.blown = true; this.papersCheck = null;
+    this.announce(`COVER BLOWN — ${reason}`, 2.6, true);
+    this.sfx('whistle', 0.9, P.x, P.y);
     for (const e of this.actors) {
       if (e.kind !== 'enemy' || !e.alive || e.state === 'alert') continue;
       if (e.type === 'checker') { e.st = ENEMY.officer; e.checking = null; }
@@ -686,35 +964,35 @@ export class Game {
     }
   }
   updateChecker(e, dt) {
-    const P = this.player, L = this.level;
+    const L = this.level, isP = t => t.kind === 'player', near = t => this.players.some(p => p.alive && dist(p, t) < 3.5);
     e.flash = Math.max(0, e.flash - dt);
     if (!e.checked) { e.checked = new Map(); e.dir = 1; }
     const finish = (t, txt) => {
       e.checked.set(t, this.t); e.checking = null; e.papersOk = false; e.warned = false; e.saidAir = false;
       this.say(e, txt, '#ffd27a');
-      if (t === P) { this.papersCheck = null; sfx('stamp', 0.5); this.stats.checks = (this.stats.checks || 0) + 1; }
+      if (isP(t)) { this.papersCheck = null; this.sfx('stamp', 0.5, t.x, t.y); this.stats.checks = (this.stats.checks || 0) + 1; }
     };
     if (e.checking) {
       const t = e.checking; e.checkT -= dt;
       e.angle = Math.atan2(t.y - e.y, t.x - e.x);
       const d = dist(e, t);
-      if (!t.alive) { e.checking = null; if (t === P) this.papersCheck = null; return; }
+      if (!t.alive) { e.checking = null; if (isP(t)) this.papersCheck = null; return; }
       if (d > 1.3) { // follows you if you try to walk off
         const mx = (t.x - e.x) / d, my = (t.y - e.y) / d; e.vx = mx * 2; e.vy = my * 2;
         e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); e.walk += 2 * dt * 2.4;
-        if (t === P && d > 3) { P.cover -= dt * 0.5; }
+        if (isP(t) && d > 3) { t.cover -= dt * 0.5; }
       } else e.vx = e.vy = 0;
-      if (t === P) {
+      if (isP(t)) {
         this.papersCheck = e;
         if (e.papersOk) finish(t, 'In Ordnung. Gute Reise.');
         else if (e.checkT <= 0) {
           if (e.warned) this.blowCover('You froze at the papers check');
-          else { e.warned = true; e.checkT = 3; P.cover -= 0.3; this.say(e, 'Papiere! SOFORT!', '#ff9a7a'); }
+          else { e.warned = true; e.checkT = 3; t.cover -= 0.3; this.say(e, 'Papiere! SOFORT!', '#ff9a7a'); }
         }
       } else if (t.kind === 'airman') {
-        if (!e.saidAir && e.checkT < 1.2) { e.saidAir = true; this.say(t, P.alive && dist(P, t) < 3.5 ? '...' : 'Uh... oui? Bonjour?', '#c9f0ff'); }
+        if (!e.saidAir && e.checkT < 1.2) { e.saidAir = true; this.say(t, near(t) ? '...' : 'Uh... oui? Bonjour?', '#c9f0ff'); }
         if (e.checkT <= 0) {
-          if (P.alive && dist(P, t) < 3.5) finish(t, '...Na gut. Weiter.');
+          if (near(t)) finish(t, '...Na gut. Weiter.');
           else { this.say(e, 'Der spricht kein Französisch!', '#ff9a7a'); this.blowCover("An airman couldn't answer the Feldgendarm"); }
         }
       } else if (e.checkT <= 0) finish(t, 'Merci.');
@@ -729,14 +1007,14 @@ export class Game {
     e.x += e.vx * dt; e.y += e.vy * dt; L.resolve(e); e.walk += e.st.speed * dt * 2.4;
     e.angle += angDiff(e.angle, Math.atan2(e.vy, e.vx)) * Math.min(1, dt * 6);
     // anyone to check?
-    const cands = [P, ...this.airmen.filter(a => a.alive && a.state === 'follow'), ...this.actors.filter(a => a.kind === 'civ')];
+    const cands = [...this.players.filter(p => p.disguised), ...this.airmen.filter(a => a.alive && a.state === 'follow'), ...this.actors.filter(a => a.kind === 'civ')];
     for (const c of cands) {
       if (!c.alive) continue;
       const dx = Math.abs(c.x - e.x), dy = Math.abs(c.y - e.y);
       if (!(dist(c, e) < 1.5 || (dx < 0.7 && dy < 2.6))) continue;
       if (this.t - (e.checked.get(c) ?? -99) < 45) continue;
-      e.checking = c; e.checkT = c === P ? 3.5 : c.kind === 'airman' ? 2.4 : 1.0;
-      this.say(e, c === P ? 'Papiere, bitte.' : c.kind === 'airman' ? 'Ihre Papiere?' : 'Papiere.', '#ffd27a');
+      e.checking = c; e.checkT = isP(c) ? 3.5 : c.kind === 'airman' ? 2.4 : 1.0;
+      this.say(e, isP(c) ? 'Papiere, bitte.' : c.kind === 'airman' ? 'Ihre Papiere?' : 'Papiere.', '#ffd27a');
       break;
     }
   }
@@ -746,20 +1024,19 @@ export class Game {
     const T = this.tunnel, L = this.level;
     this.scroll += dt * 14;
     this.clackT -= dt;
-    if (this.clackT <= 0) { this.clackT = 0.5; sfx('clack', 0.3); }
+    if (this.clackT <= 0) { this.clackT = 0.5; this.sfx('clack', 0.3); }
     this.cam.shake = Math.max(this.cam.shake, 0.015);
     const sweep = () => {
-      const P = this.player;
-      if (P.alive && L.ch(Math.floor(P.x), Math.floor(P.y)) === 'L') {
-        this.damage(P, 45, { x: P.x, y: P.y - 1, team: -1 }, 0, 1); this.hooks.message('The tunnel wall clipped you!', 1.4);
+      for (const P of this.players) if (P.alive && L.ch(Math.floor(P.x), Math.floor(P.y)) === 'L') {
+        this.damage(P, 45, { x: P.x, y: P.y - 1, team: -1 }, 0, 1); this.cur = P; this.announce('The tunnel wall clipped you!', 1.4); this.cur = null;
       }
       for (const a of this.airmen) if (a.alive && a.state === 'follow' && L.ch(Math.floor(a.x), Math.floor(a.y)) === 'L') {
-        a.hp = 0; a.alive = false; a.state = 'dead'; this.stats.lost++; this.hooks.message('An airman was knocked off the train!', 1.8);
+        a.hp = 0; a.alive = false; a.state = 'dead'; this.stats.lost++; this.announce('An airman was knocked off the train!', 1.8);
       }
     };
     if (!T.active) {
-      if (this.t > T.next - 6 && !T.warned) { T.warned = true; this.hooks.message('TUNNEL AHEAD — get off the running boards!', 3); sfx('trainwhistle', 0.9); }
-      if (this.t >= T.next) { T.active = 4.5; T.warned = false; T.hitT = 0; sfx('rumble', 0.9); }
+      if (this.t > T.next - 6 && !T.warned) { T.warned = true; this.announce('TUNNEL AHEAD — get off the running boards!', 3); this.sfx('trainwhistle', 0.9); }
+      if (this.t >= T.next) { T.active = 4.5; T.warned = false; T.hitT = 0; this.sfx('rumble', 0.9); }
     } else {
       T.hitT -= dt; if (T.hitT <= 0) { T.hitT = 0.8; sweep(); }
       T.active -= dt;
@@ -770,13 +1047,13 @@ export class Game {
   // ------------------------------------------------------------------ dogs
   bark(e) {
     if (this.t - (e.barkAt ?? -9) < 1.2) return;
-    e.barkAt = this.t; sfx('bark', 0.9, e.x, e.y);
+    e.barkAt = this.t; this.sfx('bark', 0.9, e.x, e.y);
     this.say(e, DOG_BARKS[(Math.random() * DOG_BARKS.length) | 0], '#ffd27a');
   }
   scareDog(e) {
-    e.scared = true; e.scaredT = 0; e.fetch = null; sfx('yelp', 0.9, e.x, e.y);
+    e.scared = true; e.scaredT = 0; e.fetch = null; this.sfx('yelp', 0.9, e.x, e.y);
     for (const g of this.grenades) if (g.carrier === e) { g.carrier = null; g.z = 0.3; }
-    this.texts.push({ text: 'Yelp! (ran off)', x: e.x, y: e.y, z: 1.2, life: 1.2, max: 1.2, color: '#e8f5c8', rise: true });
+    this.fxText('Yelp! (ran off)', e.x, e.y, '#e8f5c8');
   }
   dogMove(e, tx, ty, spd, dt) {
     const L = this.level, dx = tx - e.x, dy = ty - e.y, d = Math.hypot(dx, dy);
@@ -784,7 +1061,7 @@ export class Game {
     let mx = dx / d, my = dy / d;
     if (!L.walkClear(e.x, e.y, tx, ty, e.r)) {
       // toward the player we can use the shared flow field; otherwise slide along walls
-      const f = Math.hypot(tx - this.player.x, ty - this.player.y) < 1.5 ? L.flowDir(e.x, e.y) : null;
+      const f = this.players.some(p => Math.hypot(tx - p.x, ty - p.y) < 1.5) ? L.flowDir(e.x, e.y) : null;
       if (f) { mx = f.x; my = f.y; }
     }
     spd *= L.slowAt(e.x, e.y);
@@ -795,7 +1072,7 @@ export class Game {
     return d;
   }
   updateDog(e, dt) {
-    const L = this.level, P = this.player;
+    const L = this.level, P = this.nearestPlayer(e);
     e.flash = Math.max(0, e.flash - dt);
     if (e.scared) { // runs off whimpering and leaves the map
       e.scaredT += dt; e.fade = Math.max(0, 1 - e.scaredT / 2.5);
@@ -833,7 +1110,7 @@ export class Game {
     const sees = P.alive && !this.def.disguise && d < e.st.vision * (this.night ? 0.8 : 1) && Math.abs(angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x))) < 1.3 && L.los(e.x, e.y, P.x, P.y);
     if (e.state === 'idle') {
       if (smells || sees) e.aware += dt * (smells ? 2.6 : 1.4); else e.aware = Math.max(0, e.aware - dt * 0.3);
-      if (e.aware > 0.3) { e.angle += angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x)) * Math.min(1, dt * 5); if (Math.random() < dt * 1.5) { sfx('growl', 0.5, e.x, e.y); } }
+      if (e.aware > 0.3) { e.angle += angDiff(e.angle, Math.atan2(P.y - e.y, P.x - e.x)) * Math.min(1, dt * 5); if (Math.random() < dt * 1.5) { this.sfx('growl', 0.5, e.x, e.y); } }
       if (e.aware >= 1) this.alert(e);
       // sniff around the post
       else if (e.aware < 0.3 && !this.def.disguise) { // (on the train the dog lies still in its corner)
@@ -849,7 +1126,7 @@ export class Game {
     if (d > 0.7) this.dogMove(e, P.x, P.y, e.st.speed, dt);
     else {
       e.vx = e.vy = 0; e.angle = Math.atan2(P.y - e.y, P.x - e.x);
-      if (e.biteCd <= 0 && P.rollT <= 0) { e.biteCd = 0.8; sfx('bite', 0.8); this.damage(P, 11, e); }
+      if (e.biteCd <= 0 && P.rollT <= 0) { e.biteCd = 0.8; this.sfx('bite', 0.8); this.damage(P, 11, e); }
     }
   }
 
@@ -867,23 +1144,23 @@ export class Game {
 
   // ------------------------------------------------------------------ searchlights
   updateLamps(dt) {
-    const L = this.level, P = this.player;
+    const L = this.level;
     for (const l of this.lamps) {
       if (!l.on) continue;
       let seen = null;
-      for (const a of [P, ...this.airmen]) {
-        if (!a.alive || (a.kind === 'airman' && a.state !== 'follow')) continue;
+      for (const a of [...this.players, ...this.airmen]) {
+        if (!a.alive || (a.kind === 'airman' && !exposed(a)) || this.boxStill(a)) continue;
         const d = Math.hypot(a.x - l.x, a.y - l.y);
         if (d > l.range || d < 0.8) continue;
         if (Math.abs(angDiff(l.angle, Math.atan2(a.y - l.y, a.x - l.x))) > l.half) continue;
-        if (!L.los(l.x, l.y, a.x, a.y)) continue;
+        if (!L.los(l.x, l.y, a.x, a.y) || this.smokeBlocks(l.x, l.y, a.x, a.y)) continue;
         seen = a; break;
       }
       if (seen) {
         l.lock = 2.2; l.track = seen; l.spotT += dt;
         if (l.spotT > 0.3 && this.t - (l.raisedAt ?? -99) > 6) {
           l.raisedAt = this.t;
-          this.hooks.message('Spotted by the searchlight!', 1.6); sfx('siren', 0.8, l.x, l.y);
+          this.announce('Spotted by the searchlight!', 1.6); this.sfx('siren', 0.8, l.x, l.y);
           for (const e of this.actors) if (e.kind === 'enemy' && e.alive && Math.hypot(e.x - l.x, e.y - l.y) < 18) { this.alert(e); e.alertDelay = -1; }
         }
       } else l.spotT = Math.max(0, l.spotT - dt);
@@ -899,27 +1176,29 @@ export class Game {
       if (!l.on || Math.hypot(l.x - x, l.y - y) > 0.8) continue;
       l.hp--; this.sparks(l.x, l.y, 3.2, 4);
       if (l.hp <= 0) {
-        l.on = false; sfx('glass', 0.9, l.x, l.y); this.sparks(l.x, l.y, 3.2, 16);
-        this.hooks.message('Searchlight out', 1.2);
+        l.on = false; this.sfx('glass', 0.9, l.x, l.y); this.sparks(l.x, l.y, 3.2, 16);
+        this.announce('Searchlight out', 1.2);
       }
     }
   }
 
   // ------------------------------------------------------------------ airmen
   updateAirman(a, dt) {
-    const P = this.player, L = this.level;
+    const P = this.nearestPlayer(a), L = this.level;
     if (a.state === 'held') {
       const near = P.alive && dist(a, P) < 1.4;
       a.free = near ? a.free + dt : Math.max(0, a.free - dt * 2);
       if (near) a.angle = Math.atan2(P.y - a.y, P.x - a.x);
       if (a.free >= 0.9) {
-        a.state = 'follow'; sfx('free', 0.8);
-        this.say(a, THANKS[(Math.random() * THANKS.length) | 0], '#c9f0ff');
+        const wait = this.escortMode === 'wait';
+        a.state = wait ? 'hiding' : 'follow'; this.sfx('free', 0.8);
+        this.say(a, wait ? "I'll lie low. Signal me from the exit." : THANKS[(Math.random() * THANKS.length) | 0], '#c9f0ff');
         const left = this.airmen.filter(x => x.state === 'held').length;
-        this.hooks.message(left ? `Airman freed — ${left} still held` : 'All airmen freed — get to the boat!', 1.8);
+        this.announce(left ? `Airman freed — ${left} still held` : wait ? 'All freed — clear the way, then SIGNAL from the exit' : 'All airmen freed — get to the boat!', 2);
       }
       return;
     }
+    if (a.state === 'hiding') { a.vx = a.vy = 0; return; }   // lying low until you signal
     if (a.state === 'boarding') {
       const bx = this.boat.x - a.x, by = this.boat.y - a.y, bl = Math.hypot(bx, by);
       if (bl > 0.3) { a.x += bx / bl * 3 * dt; a.y += by / bl * 3 * dt; a.angle = Math.atan2(by, bx); a.walk += 3 * dt * 2.4; }
@@ -930,13 +1209,17 @@ export class Game {
     // follow the player
     if (L.isExtract(a.x, a.y)) {
       a.state = 'boarding'; this.stats.saved++;
-      this.say(a, 'Made it!', '#c9f0ff'); sfx('pickup', 0.7);
-      this.hooks.message(`Airman extracted (${this.stats.saved}/${this.airmen.length})`, 1.6);
+      this.say(a, 'Made it!', '#c9f0ff'); this.sfx('pickup', 0.7);
+      this.announce(`Airman extracted (${this.stats.saved}/${this.airmen.length})`, 1.6);
       return;
     }
     const d = dist(a, P);
     let mvx = 0, mvy = 0;
-    if (d > 1.7 && P.alive) {
+    if (a.state === 'running') { // on your signal: make for the exit on their own
+      const f = L.extractDir(a.x, a.y);
+      if (f) { mvx = f.x; mvy = f.y; }
+      else if (this.extractCenter) { const ex = this.extractCenter.x - a.x, ey = this.extractCenter.y - a.y, el = Math.hypot(ex, ey) || 1; mvx = ex / el; mvy = ey / el; }
+    } else if (d > 1.7 && P.alive) {
       if (d < 8 && L.los(a.x, a.y, P.x, P.y) && L.walkClear(a.x, a.y, P.x, P.y, a.r)) { mvx = (P.x - a.x) / d; mvy = (P.y - a.y) / d; }
       else { const f = L.flowDir(a.x, a.y); if (f) { mvx = f.x; mvy = f.y; } }
     }
@@ -945,7 +1228,7 @@ export class Game {
       const ex = this.extractCenter.x - a.x, ey = this.extractCenter.y - a.y, el = Math.hypot(ex, ey) || 1;
       mvx = ex / el; mvy = ey / el;
     }
-    const spd = (d > 5 ? 4.8 : 3.8) * L.slowAt(a.x, a.y);
+    const spd = (a.state === 'running' ? 4.4 : d > 5 ? 4.8 : 3.8) * L.slowAt(a.x, a.y);
     if (mvx || mvy) {
       a.vx = mvx * spd; a.vy = mvy * spd;
       a.x += a.vx * dt; a.y += a.vy * dt; L.resolve(a); this.pushBarrels(a);
@@ -1002,8 +1285,8 @@ export class Game {
     return ev;
   }
   // predicted path for the cooking preview
-  predict(tx, ty, fuseLeft) {
-    const g = Object.assign(this.launch(this.player, tx, ty), { landed: false });
+  predict(tx, ty, fuseLeft, from = this.player) {
+    const g = Object.assign(this.launch(from, tx, ty), { landed: false });
     const pts = [], dt = 1 / 30;
     for (let t = 0; t < Math.min(fuseLeft, 2.5); t += dt) {
       this.stepGrenade(g, dt);
@@ -1015,7 +1298,8 @@ export class Game {
   throwGrenade(sh, target, fuse = 2.1) {
     const g = Object.assign(this.launch(sh, target.x, target.y), { fuse, owner: sh, landed: false });
     this.grenades.push(g);
-    if (sh.kind !== 'player') sfx('pin', 0.7, sh.x, sh.y); else sfx('roll', 0.35);
+    if (sh.kind !== 'player') this.sfx('pin', 0.7, sh.x, sh.y); else this.sfx('roll', 0.35);
+    return g;
   }
   updateGrenades(dt) {
     for (const g of this.grenades) {
@@ -1026,14 +1310,20 @@ export class Game {
         if (g.fuse <= 0) { g.dead = true; this.explode(g.x, g.y, 1); }
         continue;
       }
+      if (g.smoke) {
+        const ev = this.stepGrenade(g, dt);
+        if (ev === 'bounce' || ev === 'land') this.sfx('bounce', 0.4, g.x, g.y);
+        if (g.fuse <= 0) { g.dead = true; this.popSmoke(g.x, g.y); }
+        continue;
+      }
       const ev = this.stepGrenade(g, dt);
-      if (ev === 'land' && g.owner === this.player) {
+      if (ev === 'land' && g.owner && g.owner.kind === 'player') {
         // the nearest good boy goes for it
         let dog = null, dd = 8;
         for (const e of this.actors) if (e.type === 'dog' && e.alive && !e.scared && !e.fetch) { const d = Math.hypot(e.x - g.x, e.y - g.y); if (d < dd) { dd = d; dog = e; } }
         if (dog) { dog.fetch = g; if (dog.state !== 'alert') this.alert(dog); }
       }
-      if (ev === 'bounce' || ev === 'land') sfx('bounce', 0.5, g.x, g.y);
+      if (ev === 'bounce' || ev === 'land') this.sfx('bounce', 0.5, g.x, g.y);
       if (ev === 'land' && g.fuse > 0.6) {
         // nearby enemies dive away from it — cook it so they can't
         for (const e of this.actors) {
@@ -1050,7 +1340,26 @@ export class Game {
 
   explode(x, y, power = 1) {
     const L = this.level, R = 3.2 * power;
-    sfx('boom', 1, x, y);
+    this.sfx('boom', 1, x, y);
+    this.fxBlast(x, y, R);
+    this.decal('scorch', x, y, R * 0.55);
+    this.makeNoise(x, y, 16);
+    for (const a of this.actors) {
+      if (!a.alive || (a.kind === 'airman' && !exposed(a))) continue;
+      if (a.type === 'dog') { if (Math.hypot(a.x - x, a.y - y) < R * 1.5 && !a.scared) this.scareDog(a); continue; }
+      const d = Math.hypot(a.x - x, a.y - y);
+      if (d < R && L.los(x, y, a.x, a.y)) {
+        let dmg = 150 * Math.pow(1 - d / R, 0.8);
+        if (a.kind === 'player') { if (a.rollT > 0) dmg *= 0.5; dmg *= 0.6; }
+        this.damage(a, dmg, { x, y, team: -1 }, a.x - x, a.y - y);
+      }
+    }
+    for (const b of this.barrels) {
+      if (b.alive && Math.hypot(b.x - x, b.y - y) < R) { b.alive = false; this.pendingBlasts.push({ x: b.x, y: b.y, t: 0.18, power: 1.15 }); }
+    }
+    for (const r of this.radios) if (!r.dead && Math.hypot(r.x - x, r.y - y) < R * 0.6) { r.dead = true; this.sparks(r.x, r.y, 0.9, 12); this.announce('Radio destroyed', 1.2, true); }
+  }
+  fxBlast(x, y, R) {
     const pd = Math.hypot(this.player.x - x, this.player.y - y);
     this.cam.shake = Math.max(this.cam.shake, Math.max(0.1, 0.7 - pd * 0.05));
     this.lights.push({ x, y, life: 0.25, max: 0.25, r: 9 });
@@ -1067,29 +1376,28 @@ export class Game {
       const a = rand(0, TAU), s = rand(3, 9);
       this.parts.push({ kind: 'debris', x, y, z: 0.3, vx: Math.cos(a) * s, vy: Math.sin(a) * s, vz: rand(3, 9), life: rand(0.6, 1.2), max: 1.2, size: rand(0.05, 0.12), grav: 22 });
     }
-    this.decal('scorch', x, y, R * 0.55);
-    this.makeNoise(x, y, 16);
-    for (const a of this.actors) {
-      if (!a.alive || (a.kind === 'airman' && a.state !== 'follow')) continue;
-      if (a.type === 'dog') { if (Math.hypot(a.x - x, a.y - y) < R * 1.5 && !a.scared) this.scareDog(a); continue; }
-      const d = Math.hypot(a.x - x, a.y - y);
-      if (d < R && L.los(x, y, a.x, a.y)) {
-        let dmg = 150 * Math.pow(1 - d / R, 0.8);
-        if (a.kind === 'player') { if (a.rollT > 0) dmg *= 0.5; dmg *= 0.6; }
-        this.damage(a, dmg, { x, y, team: -1 }, a.x - x, a.y - y);
-      }
-    }
-    for (const b of this.barrels) {
-      if (b.alive && Math.hypot(b.x - x, b.y - y) < R) { b.alive = false; this.pendingBlasts.push({ x: b.x, y: b.y, t: 0.18, power: 1.15 }); }
-    }
   }
+  fxShot(mx, my, sx, sy, angle, silent, pellets, crit, ownerId, shake) {
+    if (crit) this.lights.push({ x: mx, y: my, life: 0.1, max: 0.1, r: 4.5 });
+    if (!silent) {
+      this.lights.push({ x: mx, y: my, life: 0.06, max: 0.06, r: pellets ? 4 : 3.2 });
+      this.parts.push({ kind: 'muzzle', x: mx, y: my, z: 0.85, a: angle, life: 0.05, max: 0.05, size: pellets ? 0.7 : 0.5 });
+    } else this.parts.push({ kind: 'smoke', x: mx, y: my, z: 0.85, vx: rand(-1, 1), vy: rand(-1, 1), vz: 0.3, life: 0.6, max: 0.9, size: 0.15, grow: 0.6, drag: 3, shade: 150 });
+    if (Math.random() < 0.8) this.parts.push({ kind: 'casing', x: sx + Math.cos(angle + 1.6) * 0.2, y: sy + Math.sin(angle + 1.6) * 0.2, z: 0.8,
+      vx: Math.cos(angle + 1.7) * rand(1.5, 3), vy: Math.sin(angle + 1.7) * rand(1.5, 3), vz: rand(1.5, 3), life: 1, max: 1, size: 0.06, a: rand(0, TAU) });
+    if (ownerId === this.player.id) this.cam.shake = Math.max(this.cam.shake, shake);
+  }
+  fxSlash(x, y, a) { this.parts.push({ kind: 'slash', x, y, z: 0.9, a, life: 0.22, max: 0.22, size: 0.9 }); }
+  fxText(text, x, y, color) { this.texts.push({ text, x, y, z: 1.2, life: 1.2, max: 1.2, color, rise: true }); }
 
   // ------------------------------------------------------------------ pickups
   updatePickups(dt) {
-    const P = this.player;
+    for (const p of this.pickups) if (p.alive) p.bob += dt * 3;
+    for (const P of this.players) { this.cur = P; this.pickupFor(P); this.cur = null; }
+  }
+  pickupFor(P) {
     for (const p of this.pickups) {
       if (!p.alive) continue;
-      p.bob += dt * 3;
       if (!P.alive || Math.hypot(p.x - P.x, p.y - P.y) > 0.75) continue;
       let text = null;
       if (p.type === 'h' && P.hp < P.maxHp) { P.hp = Math.min(P.maxHp, P.hp + 50); text = '+50 HEALTH'; }
@@ -1107,7 +1415,7 @@ export class Game {
           if (own.reserve < WEAPONS[p.gun].maxReserve) { own.reserve = Math.min(WEAPONS[p.gun].maxReserve, own.reserve + WEAPONS[p.gun].mag); text = `+${WEAPONS[p.gun].name.toUpperCase()} AMMO`; }
         }
       }
-      if (text) { p.alive = false; sfx('pickup', 0.7); this.texts.push({ text, x: p.x, y: p.y, z: 1.2, life: 1.2, max: 1.2, color: '#e8f5c8', rise: true }); }
+      if (text) { p.alive = false; this.sfx('pickup', 0.7); this.fxText(text, p.x, p.y, '#e8f5c8'); }
     }
   }
 
@@ -1119,8 +1427,8 @@ export class Game {
   }
 
   // weapon on the ground you can swap for (floating TAKE button)
-  findTakeable() {
-    const P = this.player; if (!P.alive) return null;
+  findTakeable(P = this.player) {
+    if (!P.alive) return null;
     let best = null, bd = 0.9;
     for (const p of this.pickups) {
       if (!p.alive || p.type !== 'w' || P.guns.some(g => g.id === p.gun)) continue;
@@ -1128,12 +1436,12 @@ export class Game {
     }
     return best;
   }
-  takeWeapon(p) {
-    const P = this.player, old = P.guns[P.wi];
+  takeWeapon(p, P = this.player) {
+    const old = P.guns[P.wi];
     this.pickups.push({ type: 'w', gun: old.id, x: P.x + rand(-0.3, 0.3), y: P.y + rand(-0.3, 0.3), alive: true, bob: 0, mag: old.mag, reserve: old.reserve, a: rand(0, TAU) });
     P.guns[P.wi] = { id: p.gun, mag: p.mag ?? WEAPONS[p.gun].mag, reserve: p.reserve ?? Math.round(WEAPONS[p.gun].reserve * 0.5) };
     p.alive = false; P.reload = 0; P.steady = 0; P.fireCd = 0.3;
-    sfx('reload', 0.7); this.hooks.message(`Picked up ${WEAPONS[p.gun].name}`, 1.2);
+    this.sfx('reload', 0.7); this.announce(`Picked up ${WEAPONS[p.gun].name}`, 1.2);
   }
 
   // ------------------------------------------------------------------ FX helpers
@@ -1154,8 +1462,8 @@ export class Game {
   splash(x, y) {
     for (let i = 0; i < 3; i++) this.parts.push({ kind: 'splash', x: x + rand(-0.2, 0.2), y: y + rand(-0.2, 0.2), z: 0.1, vx: rand(-1, 1), vy: rand(-1, 1), vz: rand(1, 2.5), life: 0.4, max: 0.4, size: 0.05, grav: 10 });
   }
-  ejectClip(P) {
-    this.parts.push({ kind: 'clip', x: P.x, y: P.y, z: 1.0, vx: Math.cos(P.angle - 1.4) * 1.5, vy: Math.sin(P.angle - 1.4) * 1.5, vz: 5, life: 1.2, max: 1.2, size: 0.1, grav: 18 });
+  ejectClip(x, y, angle) {
+    this.parts.push({ kind: 'clip', x, y, z: 1.0, vx: Math.cos(angle - 1.4) * 1.5, vy: Math.sin(angle - 1.4) * 1.5, vz: 5, life: 1.2, max: 1.2, size: 0.1, grav: 18 });
   }
 
   updateFx(dt) {
@@ -1186,6 +1494,13 @@ export class Game {
     for (const h of this.hurtDirs) h.life -= dt;
     this.hurtDirs = this.hurtDirs.filter(h => h.life > 0);
     if (this.hitMark) this.hitMark = Math.max(0, this.hitMark - dt);
+    for (const c of this.smokes) if (c.r > 0.3) {
+      const n = Math.random() < dt * 26 * c.r ? 1 : 0;
+      for (let i = 0; i < n; i++) {
+        const a = rand(0, TAU), rr = Math.sqrt(Math.random()) * c.r;
+        this.parts.push({ kind: 'smoke', x: c.x + Math.cos(a) * rr, y: c.y + Math.sin(a) * rr, z: rand(0.1, 0.9), vx: rand(-0.3, 0.3) + (this.def.wind || 0) * 0.05, vy: rand(-0.3, 0.3), vz: rand(0.05, 0.2), life: rand(1.5, 2.6), max: 2.6, size: rand(0.45, 0.8), grow: 0.25, drag: 0.5, shade: rand(170, 200) });
+      }
+    }
     // burning houses
     if (this.state === 'play') for (const f of this.fires) {
       if (Math.random() < dt * 6) this.parts.push({ kind: 'smoke', x: f.x + rand(-0.3, 0.3), y: f.y + rand(-0.3, 0.3), z: f.z + 0.2, vx: rand(0.8, 1.3) + (this.def.wind || 0), vy: rand(-0.6, -0.3), vz: rand(0.15, 0.35), life: rand(2.5, 4), max: 4, size: rand(0.18, 0.3), grow: 0.16, shade: rand(35, 60), high: f.z > 1 });

@@ -1,15 +1,23 @@
-import { Game, WEAPONS, LOADOUT } from './game.js';
+import { Game, WEAPONS, LOADOUT, GADGETS } from './game.js';
 import { Renderer } from './render.js';
 import { Input } from './input.js';
 import { initAudio, sfx } from './audio.js';
+import { Net } from './net.js';
+import { InputPacker } from './netsync.js';
 import { MISSION1 } from './mission1.js';
 import { MISSION2 } from './mission2.js';
 import { MISSION_TRAIN } from './mission_train.js';
+import { MISSION_HEIST } from './mission_heist.js';
+import { MISSION_VAN } from './mission_van.js';
 import { Briefing, dossierLines } from './briefing.js';
 
-const MISSIONS = [MISSION1, MISSION_TRAIN, MISSION2];  // in Comet Line order: village, train south, the Pyrenees
+// in Comet Line order: rescue in the village, stamps for their papers, the train south, the Pyrenees,
+// then back to Brussels where the line began
+const MISSIONS = [MISSION1, MISSION_HEIST, MISSION_TRAIN, MISSION2, MISSION_VAN];
 let mi = 0;
-let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return l; } catch { } return ['thompson', 'garand']; })();
+let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return [l[0], l[1], GADGETS[l[2]] ? l[2] : 'box']; } catch { } return ['thompson', 'garand', 'box']; })();
+let escortPref = (() => { try { return localStorage.getItem('btl-escort') === 'wait' ? 'wait' : 'follow'; } catch { return 'follow'; } })();
+const saveEscort = () => { try { localStorage.setItem('btl-escort', escortPref); } catch { } };
 const saveLoadout = () => { try { localStorage.setItem('btl-loadout', JSON.stringify(loadout)); } catch { } };
 const loadProgress = () => { try { return JSON.parse(localStorage.getItem('btl-progress') || '{}'); } catch { return {}; } };
 const saveProgress = (p) => { try { localStorage.setItem('btl-progress', JSON.stringify(p)); } catch { } };
@@ -21,24 +29,32 @@ const input = new Input(cv);
 const brief = new Briefing($('map'), $('paper'));
 const aar = new Briefing(null, $('aar'));
 let game = null, paused = false, last = performance.now(), toastT = 0;
+// co-op
+const params = new URLSearchParams(location.search);
+const LOCAL_NET = params.get('net') === 'local';
+let net = null, role = 'solo', packer = null, sendT = 0, snapT = 0, fullNext = false;
+const guestMeta = new Map();
+const IDLE = { mx: 0, my: 0, ax: 0, ay: 0, acts: new Set(), touch: true };
+const myName = () => { try { return localStorage.getItem('btl-name') || ''; } catch { return ''; } };
 
 window.addEventListener('resize', () => R.resize());
 document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') setPaused(true); });
 
 function screen(id) {
-  for (const s of ['title', 'pause', 'end', 'briefing']) $(s).classList.toggle('show', s === id);
+  for (const s of ['title', 'pause', 'end', 'briefing', 'join']) $(s).classList.toggle('show', s === id);
   $('hud').classList.toggle('show', !id || id === 'pause');
 }
 
 function start() {
   initAudio();
   const M = MISSIONS[mi];
-  game = new Game(M, { message, onEnd }, loadout);
+  game = new Game(M, { message, onEnd }, loadout, { escort: escortPref, name: myName() || 'Lead' });
   R.setGame(game);
   paused = false;
   screen(null);
-  message(`${M.title} — ${M.disguise ? 'keep your cover' : game.airmen.some(a => a.state === 'held') ? 'free the airmen' : 'get them across'}`, 2.6);
+  if (role === 'host') { game.enableNetHost(); for (const id of guestMeta.keys()) bringIn(id); }
+  message(`${M.title} — ${M.mode === 'heist' ? 'no one to rescue, travel light' : M.disguise ? 'keep your cover' : game.airmen.some(a => a.state === 'held') ? 'free the airmen' : game.escortMode === 'wait' ? 'clear the way, then signal' : 'get them across'}`, 2.6);
 }
 
 function showMission(i) {
@@ -71,16 +87,31 @@ const BONUS = {
   all: g => g.stats.saved === g.airmen.length,
   lamp: g => g.lamps.some(l => !l.on),
   cover: g => !g.stats.blown,
+  ghost: g => !g.stats.alarm,
+  cards: g => g.items.some(i => !i.main && i.taken),
+  radio: g => g.radios.some(r => r.tampered),
+  noreinf: g => !g.actors.some(a => a.reinf),
 };
 
 function openBriefing(i) {
   mi = i; initAudio();
   const M = MISSIONS[i];
-  game = new Game(M, { message() {}, onEnd() {} }, loadout); game.state = 'title'; R.setGame(game);
+  game = new Game(M, { message() {}, onEnd() {} }, loadout, { escort: escortPref }); game.state = 'title'; R.setGame(game);
   screen('briefing');
   renderLoadout();
   brief.show(M);
   brief.type(dossierLines(M, i));
+}
+
+// escort rule for this mission: a toggle where the player gets the choice, a fixed note where the story needs it
+function escortRow() {
+  const M = MISSIONS[mi];
+  if (M.mode === 'heist' || !M.escort) return '';
+  if (M.escort === 'follow') return `<div class="lo-row"><div class="lo-label">ESCORT</div><div class="lo-gun"><b>Follow me</b><span>Required here — they must stay with you</span></div></div>`;
+  const wait = escortPref === 'wait';
+  return `<div class="lo-row"><div class="lo-label">ESCORT</div>
+    <button class="lo-escort">${wait ? 'WAIT FOR SIGNAL' : 'FOLLOW ME'} ⇄</button>
+    <div class="lo-gun"><span>${wait ? 'They hide once freed. Clear the way, signal from the exit.' : 'Freed airmen follow you everywhere.'}</span></div></div>`;
 }
 
 // loadout picker on the briefing map: tap the arrows to cycle each slot
@@ -92,9 +123,17 @@ function renderLoadout() {
       <button class="lo-arrow" data-slot="${slot}" data-dir="-1">◀</button>
       <div class="lo-gun"><b>${W.name}</b><span>${W.desc}</span></div>
       <button class="lo-arrow" data-slot="${slot}" data-dir="1">▶</button></div>`;
-  }).join('');
+  }).join('') + (() => {
+    const G = GADGETS[loadout[2]];
+    return `<div class="lo-row"><div class="lo-label">GADGET</div>
+      <button class="lo-arrow" data-slot="2" data-dir="-1">◀</button>
+      <div class="lo-gun"><b>${G.name}</b><span>${G.desc}</span></div>
+      <button class="lo-arrow" data-slot="2" data-dir="1">▶</button></div>`;
+  })() + escortRow();
+  const et = el.querySelector('.lo-escort');
+  if (et) et.onclick = () => { escortPref = escortPref === 'wait' ? 'follow' : 'wait'; saveEscort(); sfx('click', 0.6); renderLoadout(); };
   el.querySelectorAll('.lo-arrow').forEach(b => b.onclick = () => {
-    const slot = +b.dataset.slot, list = slot ? LOADOUT.secondary : LOADOUT.primary;
+    const slot = +b.dataset.slot, list = slot === 2 ? LOADOUT.gadget : slot ? LOADOUT.secondary : LOADOUT.primary;
     const i = (list.indexOf(loadout[slot]) + +b.dataset.dir + list.length) % list.length;
     if (list.indexOf(loadout[slot]) < 0) loadout[slot] = list[0]; else loadout[slot] = list[i];
     saveLoadout(); sfx('reload', 0.5); renderLoadout();
@@ -103,12 +142,13 @@ function renderLoadout() {
 
 function onEnd(won, why, s, time) {
   const M = MISSIONS[mi];
+  if (role === 'host' && net) net.broadcast({ t: 'end', won, why, s, time });
   const acc = s.shots ? Math.round(s.hits / s.shots * 100) : 0;
   const mm = Math.floor(time / 60), ss = String(Math.floor(time % 60)).padStart(2, '0');
   const bonus = (M.bonus || []).map(b => ({ ...b, ok: won && !!BONUS[b.id]?.(game) }));
   let medal = '';
   if (won) {
-    const score = s.saved * 100 + acc * 2 - time * 0.4 + s.takedowns * 15 + bonus.filter(b => b.ok).length * 25;
+    const score = (M.mode === 'heist' ? 300 : s.saved * 100) + acc * 2 - time * 0.4 + s.takedowns * 15 + bonus.filter(b => b.ok).length * 25;
     medal = score > 330 ? 'Distinguished Service Cross' : score > 220 ? 'Silver Star' : 'Bronze Star';
     const prog = loadProgress(), rank = ['Bronze Star', 'Silver Star', 'Distinguished Service Cross'];
     if (!prog[M.id] || rank.indexOf(medal) > rank.indexOf(prog[M.id])) { prog[M.id] = medal; saveProgress(prog); }
@@ -120,7 +160,7 @@ function onEnd(won, why, s, time) {
     { text: `RESULT: ${won ? 'ACCOMPLISHED' : 'FAILED'} — ${why.toUpperCase()}`, cls: 'meta' },
     { text: '—'.repeat(30), cls: 'rule', pause: 1 },
     row('TIME', `${mm}:${ss}`),
-    row('AIRMEN SAVED', `${s.saved} / ${game.airmen.length}`),
+    M.mode === 'heist' ? row('OBJECTIVE', won ? (M.objText?.done || 'STAMPS DELIVERED') : (M.objText?.fail || 'NOT DELIVERED')) : row('AIRMEN SAVED', `${s.saved} / ${game.airmen.length}`),
     row('ENEMIES DOWN', `${s.kills}${s.takedowns ? ` (${s.takedowns} SILENT)` : ''}`),
     row('ACCURACY', `${acc}%`),
   ];
@@ -138,6 +178,16 @@ function onEnd(won, why, s, time) {
 
 function objective() {
   const P = game.player;
+  if (game.def.mode === 'heist') {
+    const main = game.items.find(i => i.main);
+    const O = game.def.objText || { get: 'Crack the safe in the Kommandantur annex', go: 'Get the stamps to the courier on the canal' };
+    if (main && !main.taken) {
+      let text = O.get;
+      if (game.def.timeLimit) { const left = Math.max(0, game.def.timeLimit - game.t); text += ` — ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`; }
+      return { x: main.x, y: main.y, text };
+    }
+    return { ...game.extractCenter, text: O.go };
+  }
   let best = null, bd = Infinity;
   for (const a of game.airmen) {
     if (!a.alive || a.state !== 'held') continue;
@@ -145,6 +195,8 @@ function objective() {
     if (d < bd) { bd = d; best = a; }
   }
   if (best) return { x: best.x, y: best.y, text: `Free the airmen (${game.airmen.filter(a => a.state !== 'held').length}/${game.airmen.length})` };
+  if (game.airmen.some(a => a.alive && a.state === 'hiding')) return { ...game.extractCenter, text: game.canSignal ? 'Tap SIGNAL — call the airmen' : 'Clear the way to the exit, then SIGNAL' };
+  if (game.airmen.some(a => a.alive && a.state === 'running')) return { ...game.extractCenter, text: 'Cover the airmen to the exit' };
   if (game.airmen.some(a => a.alive && a.state === 'follow')) return { ...game.extractCenter, text: game.def.extract === 'border' ? 'Get the airmen across the border' : game.def.extract === 'hide' ? 'Get the airmen to the baggage car' : 'Get the airmen to the boat' };
   return null;
 }
@@ -188,6 +240,22 @@ function hud() {
     cw.classList.toggle('warn', P.disguised && !!P.suspicious);
     $('cover-label').textContent = P.disguised ? (P.suspicious ? 'COVER — BEING WATCHED' : 'COVER') : 'COVER BLOWN';
   }
+  const sg = $('btn-signal'), sig = game.state === 'play' && !paused && game.canSignal;
+  sg.classList.toggle('show', !!sig);
+  if (sig && R.P) { const [x, y] = R.P(P.x, P.y, 1.8); sg.style.left = `${x / R.dpr}px`; sg.style.top = `${Math.max(80, y / R.dpr)}px`; }
+  const ck = $('btn-crack'), item = game.state === 'play' && !paused && game.itemTarget && !P.crack ? game.itemTarget : null;
+  ck.classList.toggle('show', !!item);
+  if (item && R.P) {
+    const [x, y] = R.P(item.x, item.y, 1.3);
+    ck.style.left = `${Math.max(60, Math.min(innerWidth - 60, x / R.dpr))}px`; ck.style.top = `${Math.max(80, y / R.dpr)}px`;
+    if (ck.dataset.v !== item.verb) { ck.dataset.v = item.verb; ck.innerHTML = item.verb.replace(' ', '<br>'); }
+  }
+  const tm = $('btn-tamper'), radio = game.state === 'play' && !paused && game.radioTarget && !(game.radioTarget.prog > 0) ? game.radioTarget : null;
+  tm.classList.toggle('show', !!radio);
+  if (radio && R.P) { const [x, y] = R.P(radio.x, radio.y, 1.6); tm.style.left = `${Math.max(60, Math.min(innerWidth - 60, x / R.dpr))}px`; tm.style.top = `${Math.max(80, y / R.dpr)}px`; }
+  const gb = $('btn-gadget'), gl = P.gadget === 'smoke' ? `SMOKE<span class="gc">${P.gadgetUses}</span>` : P.boxed ? 'OUT' : 'BOX';
+  if (gb.dataset.v !== gl) { gb.dataset.v = gl; gb.innerHTML = gl; }
+  gb.classList.toggle('boxed', !!P.boxed);
   const tk = $('btn-take'), take = game.state === 'play' && !paused ? game.takeTarget : null;
   tk.classList.toggle('show', !!take);
   if (take && R.P) {
@@ -203,6 +271,8 @@ function hud() {
     td.style.left = `${cx}px`; td.style.top = `${cy}px`;
   }
   $('saved').textContent = `${game.stats.saved}/${game.airmen.length}`;
+  $('saved-wrap').style.display = game.def.mode === 'heist' ? 'none' : '';
+  if (role !== 'solo' && net) { const n = game.players ? game.players.length : 1, t = `CO-OP ${net.code} · ${n} IN`; if ($('coop-chip').textContent !== t) $('coop-chip').textContent = t; }
 }
 
 function loop(now) {
@@ -219,7 +289,9 @@ function loop(now) {
     ui.nadeTarget = nadeTarget(ui.nade);
     if (ui.acts.has('pause')) { setPaused(true); }
     else game.update(dt, ui);
-  }
+    if (role === 'guest' && packer) packer.add(ui);
+  } else if (role !== 'solo' && game.state === 'play') game.update(dt, IDLE); // co-op never pauses
+  netTick(dt);
   const obj = game.state === 'play' ? objective() : null;
   $('obj').textContent = obj ? obj.text : '';
   R.draw(game, { aiming: ui.aiming, sticks: input.sticks, R: input.R, ring: input.ring, objective: obj });
@@ -232,15 +304,114 @@ $('brief-go').onclick = () => { brief.hide(); start(); };
 $('brief-back').onclick = () => { brief.hide(); showMission(mi); screen('title'); };
 $('retry').onclick = start;
 $('next').onclick = () => openBriefing(Math.min(MISSIONS.length - 1, mi + 1));
-$('quit').onclick = () => { paused = false; showMission(mi); screen('title'); };
-$('menu-btn').onclick = () => { showMission(mi); screen('title'); };
+$('quit').onclick = () => { if (role === 'guest') return leaveCoop('You left the co-op game'); paused = false; if (role === 'host') net.broadcast({ t: 'lobby' }); showMission(mi); screen('title'); };
+$('menu-btn').onclick = () => { if (role === 'guest') return leaveCoop('You left the co-op game'); if (role === 'host') net.broadcast({ t: 'lobby' }); showMission(mi); screen('title'); };
 $('resume').onclick = () => setPaused(false);
 $('restart').onclick = start;
 $('btn-pause').addEventListener('pointerdown', e => { e.stopPropagation(); setPaused(true); });
 document.querySelectorAll('.menu button').forEach(b => b.addEventListener('pointerdown', () => { initAudio(); sfx('click', 0.6); }));
 
+// ------------------------------------------------------------------ co-op
+function netTick(dt) {
+  if (!net) return;
+  if (role === 'host' && net.guests && game && game.netEvents) {
+    snapT -= dt;
+    if (snapT <= 0) { snapT = 0.05; net.broadcast({ t: 'snap', s: game.netSnapshot(fullNext), e: game.takeEvents() }); fullNext = false; }
+  } else if (role === 'host' && game && game.netEvents) game.takeEvents();
+  if (role === 'guest' && packer && game && game.puppet) {
+    sendT -= dt;
+    if (sendT <= 0) { sendT = 1 / 30; net.sendHost({ t: 'in', i: packer.take() }); }
+  }
+}
+function coopUi() {
+  const n = game && game.players ? game.players.length : 1;
+  $('invite').textContent = role === 'solo' ? '✉ INVITE A FRIEND — CO-OP' : role === 'host' ? `CO-OP OPEN · ${net.guests} JOINED` : 'CO-OP · YOU JOINED';
+  $('coop-info').innerHTML = net && net.code ? `Code <b>${net.code}</b><br>Friends who open the link drop in beside you` : '';
+  $('share').style.display = net && net.code ? 'block' : 'none';
+  $('quit').textContent = role === 'guest' ? 'LEAVE CO-OP' : 'MISSION SELECT';
+  document.body.classList.toggle('guest', role === 'guest');
+  const chip = $('coop-chip');
+  chip.style.display = role === 'solo' ? 'none' : 'block';
+  chip.textContent = role === 'solo' ? '' : `CO-OP ${net.code} · ${n} IN`;
+}
+async function startHosting() {
+  if (net) return coopUi();
+  role = 'host'; net = new Net(LOCAL_NET);
+  $('coop-info').textContent = 'Opening a line…';
+  net.onJoin = (id, meta) => { guestMeta.set(id, meta); bringIn(id); };
+  net.onLeave = id => { guestMeta.delete(id); if (game && !game.puppet) game.removePlayer(id); coopUi(); };
+  net.onMessage = (id, m) => { if (m && m.t === 'in' && game && !game.puppet && game.state === 'play') game.setRemoteInput(id, m.i); };
+  net.onError = e => message(e, 2);
+  try { await net.host(); }
+  catch (e) { $('coop-info').textContent = e.message; net = null; role = 'solo'; return; }
+  if (game && game.state === 'play') game.enableNetHost();
+  coopUi();
+}
+// a guest arrives (or a new mission starts): put them next to the team
+function bringIn(id) {
+  const meta = guestMeta.get(id) || {};
+  const inMission = game && game.state === 'play' && !game.puppet;
+  net.send(id, { t: inMission ? 'mission' : 'lobby', mi, escort: game ? game.escortMode : 'follow' });
+  if (inMission) {
+    game.enableNetHost();
+    if (!game.players.some(p => p.netId === id)) game.addPlayer(id, String(meta.name || 'Ally').slice(0, 12), Array.isArray(meta.loadout) ? meta.loadout : ['thompson', 'garand']);
+    fullNext = true;
+  }
+  coopUi();
+}
+async function sendInvite() {
+  if (!net || !net.code) return;
+  const url = net.inviteUrl(), text = `Join my mission in Behind the Lines — tap the link to drop in (code ${net.code})`;
+  if (navigator.share) { try { await navigator.share({ title: 'Behind the Lines — co-op', text, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); message('Invite link copied — paste it in a text', 2); }
+  catch { $('coop-info').innerHTML = `Send this link:<br>${url}`; }
+}
+async function joinCoop(code) {
+  initAudio();
+  const name = ($('join-name').value.trim() || 'Ally').slice(0, 12);
+  try { localStorage.setItem('btl-name', name); } catch { }
+  const st = $('join-status'); st.textContent = 'Connecting…'; $('join-go').disabled = true;
+  role = 'guest'; net = new Net(LOCAL_NET); packer = new InputPacker();
+  net.onMessage = (_, m) => guestMsg(m);
+  net.onLeave = () => leaveCoop('The host closed the game');
+  try { await net.join(code, { name, loadout }); st.textContent = 'Connected — waiting for the host to start a mission…'; coopUi(); }
+  catch (e) { st.textContent = e.message; net = null; role = 'solo'; $('join-go').disabled = false; }
+}
+function guestMsg(m) {
+  if (!m) return;
+  if (m.t === 'mission') {
+    mi = m.mi;
+    game = new Game(MISSIONS[mi], { message, onEnd() {} }, loadout, { puppet: true, myId: net.id, escort: m.escort });
+    R.setGame(game); paused = false; screen(null); coopUi();
+    message(`Dropped in — ${MISSIONS[mi].title}`, 2.4);
+  } else if (m.t === 'snap') {
+    if (game && game.puppet) { game.applySnapshot(m.s); game.applyEvents(m.e); }
+  } else if (m.t === 'end') {
+    if (game && game.puppet && game.state === 'play') { game.state = m.won ? 'won' : 'lost'; sfx(m.won ? 'win' : 'lose', 0.9); setTimeout(() => onEnd(m.won, m.why, m.s, m.time), m.won ? 900 : 1400); }
+  } else if (m.t === 'lobby') {
+    if (game && game.puppet && game.state === 'play') { game.state = 'title'; }
+    $('join-status').textContent = 'The host is picking a mission…'; $('join-go').style.display = 'none'; $('join-solo').textContent = 'LEAVE CO-OP';
+    if (!$('end').classList.contains('show')) screen('join');
+  }
+}
+function leaveCoop(reason) {
+  if (net) net.close();
+  net = null; role = 'solo'; packer = null; guestMeta.clear();
+  history.replaceState(null, '', location.pathname);
+  paused = false; showMission(mi); screen('title'); coopUi();
+  if (reason) message(reason, 2.4);
+}
+$('invite').onclick = startHosting;
+$('share').onclick = sendInvite;
+$('join-go').onclick = () => joinCoop(params.get('join') || '');
+$('join-solo').onclick = () => leaveCoop();
+
 showMission(0);
-screen('title');
+if (params.get('join')) {
+  $('join-code').innerHTML = `Code <b>${params.get('join').toUpperCase()}</b><br>A friend invited you to their mission`;
+  $('join-name').value = myName();
+  screen('join');
+} else screen('title');
 requestAnimationFrame(loop);
 // test hook
-window.__btl = { get game() { return game; }, start, input, showMission, R, openBriefing, brief };
+window.__btl = { get game() { return game; }, get net() { return net; }, get role() { return role; }, start, input, showMission, R, openBriefing, brief, startHosting };

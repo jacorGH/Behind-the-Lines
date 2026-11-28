@@ -30,14 +30,20 @@
     </div>
     <button id="btn-pause" aria-label="Pause">II</button>
     <div id="btns">
+      <button data-act="gadget" id="btn-gadget" class="b-small">BOX</button>
       <button data-act="swap" class="b-small">SWAP</button>
       <button data-act="reload" class="b-small">RELOAD</button>
+      <span></span>
       <button data-act="grenade" id="btn-nade" class="b-big">NADE<span id="nade-count">3</span></button>
       <button data-act="roll" class="b-big">DIVE</button>
     </div>
     <button data-act="take" id="btn-take">TAKE</button>
+    <button data-act="signal" id="btn-signal">📣<br>SIGNAL</button>
+    <button data-act="crack" id="btn-crack">CRACK<br>SAFE</button>
+    <button data-act="tamper" id="btn-tamper">📻<br>TAMPER</button>
     <button data-act="papers" id="btn-papers">📄<br>SHOW PAPERS</button>
     <button data-act="takedown" id="btn-td">🗡<br>TAKEDOWN</button>
+    <div id="coop-chip"></div>
     <div id="toast"></div>
   </div>
 
@@ -66,6 +72,23 @@
       <button id="resume">RESUME</button>
       <button id="restart" class="alt">RESTART MISSION</button>
       <button id="quit" class="alt">MISSION SELECT</button>
+      <div id="coop-box">
+        <button id="invite" class="coop">✉ INVITE A FRIEND — CO-OP</button>
+        <div id="coop-info"></div>
+        <button id="share" class="coop">SEND INVITE BY TEXT</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="join" class="menu">
+    <div class="card small">
+      <div class="kicker">CO-OP INVITE</div>
+      <h1>JOIN THE MISSION</h1>
+      <p id="join-code"></p>
+      <input id="join-name" maxlength="12" placeholder="Your name" autocomplete="off">
+      <button id="join-go">JOIN</button>
+      <button id="join-solo" class="alt">PLAY SOLO INSTEAD</button>
+      <p class="hint" id="join-status"></p>
     </div>
   </div>
 
@@ -90,6 +113,7 @@
         <button id="next">NEXT MISSION</button>
         <button id="retry" class="alt">RETRY</button>
         <button id="menu-btn" class="alt">MISSIONS</button>
+        <p id="aar-wait" class="hint">Waiting for the host to pick the next mission…</p>
       </div>
     </div>
   </div>

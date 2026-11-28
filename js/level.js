@@ -25,10 +25,14 @@ export const TILES = {
   'Z': { kind: 'loco', solid: true, opaque: true, cover: 2, h: 2.3 },
   'b': { kind: 'bench', solid: true, cover: 1, h: 0.6 },
   't': { kind: 'table', solid: true, cover: 1, h: 0.75 },
+  // cutaway building interiors (no roof drawn)
+  'I': { kind: 'iwall', solid: true, opaque: true, cover: 2, h: 1.5 },
+  // a parked vehicle, drawn as one piece by the renderer
+  'n': { kind: 'van', solid: true, opaque: true, cover: 2, h: 1.7 },
 };
 // P player, A held airman, F airman already with you, E rifleman, V patrolling rifleman,
 // U MP40 trooper, M MG42, O officer, S searchlight tower, B barrel, h/a/g pickups
-const SPAWN_CHARS = 'PAFEVUMOSDKCBhag';
+const SPAWN_CHARS = 'PAFEVUMOSDKCYJBhag%';   // % = field radio   // Y = main objective (safe), J = bonus objective (files)
 
 export class Level {
   constructor(def) {
@@ -149,15 +153,17 @@ export class Level {
   }
 
   // BFS distance field from the player's tile; everyone (enemies + rescued airmen) follows it
-  updateFlow(px, py) {
-    const tx = Math.floor(px), ty = Math.floor(py);
-    const start = ty * this.w + tx;
-    if (start === this.flowFrom) return;
-    this.flowFrom = start;
+  updateFlow(px, py) { this.updateFlowMulti([{ x: px, y: py }]); }
+  // flow toward the nearest of several players (co-op); one source = the old behaviour
+  updateFlowMulti(players) {
+    const starts = players.map(p => Math.floor(p.y) * this.w + Math.floor(p.x));
+    const key = starts.join(',');
+    if (key === this.flowFrom) return;
+    this.flowFrom = key;
     const { w, h, dist, queue } = this;
     dist.fill(-1);
     let head = 0, tail = 0;
-    dist[start] = 0; queue[tail++] = start;
+    for (const st of starts) if (st >= 0 && st < w * h && dist[st] === -1) { dist[st] = 0; queue[tail++] = st; }
     while (head < tail) {
       const i = queue[head++], x = i % w, y = (i / w) | 0, d = dist[i] + 1;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -170,6 +176,56 @@ export class Level {
         dist[j] = d; queue[tail++] = j;
       }
     }
+  }
+
+  // static distance field from the extraction zone (for airmen running on your signal)
+  buildExtractField() {
+    const src = [];
+    for (let y = 0; y < this.h; y++) for (let x = 0; x < this.w; x++) if (this.isExtract(x + 0.5, y + 0.5)) src.push(y * this.w + x);
+    this.xdist = this.buildField(src);
+  }
+  // breadth-first distance field from a set of tile indices
+  buildField(src) {
+    const { w, h } = this, d = new Int16Array(w * h).fill(-1), q = new Int32Array(w * h);
+    let head = 0, tail = 0;
+    for (const i of src) if (i >= 0 && i < w * h && d[i] === -1) { d[i] = 0; q[tail++] = i; }
+    while (head < tail) {
+      const i = q[head++], x = i % w, y = (i / w) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const j = ny * w + nx; if (d[j] !== -1 || this.solid(nx, ny)) continue;
+        if (dx && dy && (this.solid(x + dx, y) || this.solid(x, y + dy))) continue;
+        d[j] = d[i] + 1; q[tail++] = j;
+      }
+    }
+    return d;
+  }
+  // cached field toward one point (guards answering fake radio orders)
+  fieldTo(x, y) {
+    const k = Math.floor(y) * this.w + Math.floor(x);
+    this.fields = this.fields || new Map();
+    if (!this.fields.has(k)) this.fields.set(k, this.buildField([k]));
+    return this.fields.get(k);
+  }
+  extractDir(x, y) {
+    if (!this.xdist) this.buildExtractField();
+    return this.fieldDir(this.xdist, x, y);
+  }
+  fieldDir(field, x, y) {
+    const tx = Math.floor(x), ty = Math.floor(y), w = this.w, here = field[ty * w + tx];
+    if (here <= 0) return null;
+    let best = here, bx = 0, by = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dy) continue;
+      const nx = tx + dx, ny = ty + dy; if (nx < 0 || ny < 0 || nx >= w || ny >= this.h) continue;
+      const v = field[ny * w + nx]; if (v < 0 || v >= best) continue;
+      if (dx && dy && (this.solid(tx + dx, ty) || this.solid(tx, ty + dy))) continue;
+      best = v; bx = dx; by = dy;
+    }
+    if (!bx && !by) return null;
+    const gx = tx + bx + 0.5 - x, gy = ty + by + 0.5 - y, l = Math.hypot(gx, gy) || 1;
+    return { x: gx / l, y: gy / l };
   }
 
   // direction (unit vector) to step toward the player, or null
