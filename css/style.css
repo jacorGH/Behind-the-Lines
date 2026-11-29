@@ -293,3 +293,4 @@ body.editing #btns button.gone { display: block; opacity: .3; }
   .ctl-row { padding: 4px 0; }
   .ctl-row small { font-size: 10px; }
 }
+#btn-crouch.lit { background: rgba(201,162,74,.8); color: #1b1f14; border-color: #ffd36e; }

@@ -58,6 +58,14 @@ Push to GitHub and turn on Pages (root folder). There's no build step and nothin
   - **M1 Garand:** semi-auto, one shot per pull. Hold the aim until the line turns gold (STEADY), then give a light forward flick. The shot does 2.4× damage and reaches further. Rotating while held never fires. To fire fast, push out, ease back a little, push out again.
 - **NADE:** hold to pull the pin and start cooking (3 s fuse), drag your thumb to place the throw, let go to throw. The arc and blast radius are previewed. Hold it too long and it goes off in your hand. A quick tap auto-targets.
 - **TAKEDOWN:** a button floats over the guard's head when you're behind an unaware guard. It's a silent kill, but a guard who finds the body raises the alarm.
+- **CROUCH** (button left of NADE; Z or Ctrl on desktop): toggles crouching.
+  - You move at about half speed and can't be heard coming up behind a guard.
+  - Idle guards only spot you at shorter range and get suspicious more slowly.
+  - Behind low cover (sandbags, crates, low walls) you're hidden from guards past about two tiles until you shoot. For 0.7 s after each shot they can see you.
+  - Low cover stops 92% of enemy bullets aimed at you, instead of 60%.
+  - Steady aim builds faster and spread is a bit tighter.
+  - Diving, the box or dragging a body stands you up.
+- **Garand trigger:** pull by flicking forward from where your thumb is resting, or by pushing past the outer ring. Putting your thumb down and sliding into the steady zone never fires. After a shot, ease back a little or just hold still a moment, and the next flick fires again.
 - **DRAG BODY:** stand over a body and tap it to drag it (you move slowly and can't shoot). Tap again to drop it. If you're beside a hedge, tree, crate, rock or bench, the button turns green and says **HIDE BODY**, and that body can never be found. Firing, diving or a grenade drops it where you stand.
 - **CONTROLS (title screen and pause menu):**
   - **Button size and opacity:** S/M/L sizes; low, medium or high opacity.

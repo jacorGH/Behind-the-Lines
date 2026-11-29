@@ -111,6 +111,27 @@ export class Level {
     return true;
   }
 
+  // like los, but low cover (sandbags, hedges, crates) also blocks — used to see a crouched
+  // player. Cover right next to the viewer doesn't count (they can look over their own sandbags).
+  losLow(x0, y0, x1, y1) {
+    let tx = Math.floor(x0), ty = Math.floor(y0);
+    const ex = Math.floor(x1), ey = Math.floor(y1);
+    const dx = x1 - x0, dy = y1 - y0;
+    const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    const tdx = dx !== 0 ? Math.abs(1 / dx) : Infinity;
+    const tdy = dy !== 0 ? Math.abs(1 / dy) : Infinity;
+    let tmx = dx !== 0 ? (dx > 0 ? tx + 1 - x0 : x0 - tx) * tdx : Infinity;
+    let tmy = dy !== 0 ? (dy > 0 ? ty + 1 - y0 : y0 - ty) * tdy : Infinity;
+    const n = Math.abs(ex - tx) + Math.abs(ey - ty);
+    for (let i = 0; i < n; i++) {
+      if (tmx < tmy) { tmx += tdx; tx += sx; } else { tmy += tdy; ty += sy; }
+      if (tx === ex && ty === ey) return true;
+      if (this.opaque(tx, ty)) return false;
+      if (this.cover(tx, ty) >= 1 && Math.hypot(tx + 0.5 - x0, ty + 0.5 - y0) > 1.2) return false;
+    }
+    return true;
+  }
+
   // can a circle of radius r walk straight from a to b?
   walkClear(x0, y0, x1, y1, r) {
     const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy);

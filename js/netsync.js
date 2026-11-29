@@ -6,7 +6,7 @@ import { sfx as playSfx, listener } from './audio.js';
 
 // actor fields the renderer and HUD read
 const AK = ['x', 'y', 'angle', 'walk', 'flash', 'alive', 'state', 'hp', 'maxHp', 'aware', 'hidden', 'scared', 'fade',
-  'disguised', 'item', 'rollT', 'deadAngle', 'duck', 'free', 'alertT', 'vx', 'vy', 'seesP', 'boxed', 'boxMove', 'lured', 'hiddenBody'];
+  'disguised', 'item', 'rollT', 'deadAngle', 'duck', 'free', 'alertT', 'vx', 'vy', 'seesP', 'boxed', 'boxMove', 'lured', 'hiddenBody', 'crouch'];
 const PK = ['wi', 'reload', 'steady', 'grenades', 'cover', 'name', 'color', 'netId', 'respawnT', 'aiming', 'tdT', 'gadget', 'gadgetUses', 'canHide'];
 // helpers whose calls are replayed on guests
 const FX = ['blood', 'dust', 'sparks', 'leaves', 'splash', 'decal', 'fxShot', 'fxBlast', 'fxSlash', 'fxText', 'ejectClip', 'fxSmoke'];
@@ -174,7 +174,7 @@ Object.assign(Game.prototype, {
       const mlen = Math.hypot(inp.mx || 0, inp.my || 0);
       if (P.rollT > 0 || P.tdT > 0 || P.boxed) { P.x += (P.nx - P.x) * k; P.y += (P.ny - P.y) * k; }
       else if (mlen > 0.05) {
-        const W0 = WEAPONS[P.guns[P.wi].id], sp = (P.carry ? 2.5 / 4.4 : 1) * 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (P.cook ? 0.8 : 1) * (L.slowAt ? L.slowAt(P.x, P.y) : 1);
+        const W0 = WEAPONS[P.guns[P.wi].id], sp = (P.carry ? 2.5 / 4.4 : P.crouch ? 0.55 : 1) * 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (P.cook ? 0.8 : 1) * (L.slowAt ? L.slowAt(P.x, P.y) : 1);
         const m = Math.min(1, mlen);
         P.x += inp.mx / mlen * m * sp * dt; P.y += inp.my / mlen * m * sp * dt; L.resolve(P);
       }

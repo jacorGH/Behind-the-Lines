@@ -43,7 +43,7 @@ const input = new Input(cv);
 const CTL_DEFAULT = { size: 'm', opacity: 'high', mirror: '0', swipeDive: '0', tapHud: '0', hideReplaced: '0', layout: null };
 let ctl = (() => { try { return { ...CTL_DEFAULT, ...JSON.parse(localStorage.getItem('btl-controls') || '{}') }; } catch { return { ...CTL_DEFAULT }; } })();
 const saveCtl = () => { try { localStorage.setItem('btl-controls', JSON.stringify(ctl)); } catch { } };
-const MOVABLE = ['gadget', 'swap', 'reload', 'grenade', 'roll'];
+const MOVABLE = ['gadget', 'swap', 'reload', 'crouch', 'grenade', 'roll'];
 const actBtn = a => document.querySelector(`#btns [data-act="${a}"]`);
 function applyControls() {
   document.documentElement.style.setProperty('--bscale', { s: 0.82, m: 1, l: 1.22 }[ctl.size] || 1);
@@ -56,6 +56,9 @@ function applyControls() {
   actBtn('swap').classList.toggle('gone', hide && ctl.tapHud === '1');
   actBtn('reload').classList.toggle('gone', hide && ctl.tapHud === '1');
   $('btns').classList.toggle('custom', !!ctl.layout);
+  if (ctl.layout && !ctl.layout.crouch) { // layouts saved before CROUCH existed: put it beside NADE
+    const g = ctl.layout.grenade || [0.85, 0.85]; ctl.layout.crouch = [Math.max(0.05, g[0] - 0.12), g[1]]; saveCtl();
+  }
   for (const a of MOVABLE) {
     const b = actBtn(a), p = ctl.layout && ctl.layout[a];
     b.style.left = p ? `${p[0] * 100}vw` : ''; b.style.top = p ? `${p[1] * 100}vh` : '';
@@ -336,6 +339,7 @@ function hud() {
   const gb = $('btn-gadget'), gl = P.gadget === 'smoke' ? `SMOKE<span class="gc">${P.gadgetUses}</span>` : P.boxed ? 'OUT' : 'BOX';
   if (gb.dataset.v !== gl) { gb.dataset.v = gl; gb.innerHTML = gl; }
   gb.classList.toggle('boxed', !!P.boxed);
+  $('btn-crouch').classList.toggle('lit', !!P.crouch);
   const dg = $('btn-drag'), live = game.state === 'play' && !paused && P.alive, body = live && !P.carry ? P.bodyTarget : null;
   dg.classList.toggle('show', !!(body || (live && P.carry)));
   dg.classList.toggle('hide', !!(live && P.carry && P.canHide));

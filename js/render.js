@@ -736,8 +736,9 @@ export class Renderer {
         ctx.beginPath(); ctx.ellipse(px, py, ppu * f * 0.1, ppu * f * 0.08, mang, 0, 7); ctx.fill();
       }
     }
-    const bz = sitting ? 0.45 : rolling ? 0.35 : 0.8;
-    const hz = sitting ? 0.7 : rolling ? 0.45 : 1.02;
+    const crouch = isP && a.crouch && !rolling;
+    const bz = sitting ? 0.45 : rolling ? 0.35 : crouch ? 0.56 : 0.8;
+    const hz = sitting ? 0.7 : rolling ? 0.45 : crouch ? 0.76 : 1.02;
     // torso (shoulders perpendicular to facing)
     const [bx, by, bf] = P(a.x, a.y, bz), s = ppu * bf;
     ctx.save(); ctx.translate(bx, by); ctx.rotate(rolling ? a.walk * 3 : ang);
@@ -751,7 +752,7 @@ export class Renderer {
     // weapon + hands
     if (!sitting && !rolling) {
       const hidden = isP && a.disguised && !(a === game.player ? this.uiAiming : a.aiming);
-      const gz = 0.88, gun = hidden ? null : isP ? a.guns[a.wi || 0].id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
+      const gz = crouch ? 0.64 : 0.88, gun = hidden ? null : isP ? a.guns[a.wi || 0].id : E ? a.gun.snd : null, lk = LOOK[gun] || { len: 0.68 };
       if (gun) {
         const len = lk.len;
         const [g0x, g0y, gf] = P(a.x + ca * 0.05 + sa * 0.08, a.y + sa * 0.05 - ca * 0.08, gz);

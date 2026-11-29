@@ -160,7 +160,7 @@ export class Game {
       kind: 'player', team: 0, hp: 100, maxHp: 100, netId, name,
       guns: loadout.slice(0, 2).map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), gadget: loadout[2] || 'smoke', gadgetUses: (loadout[2] || 'smoke') === 'smoke' ? 2 : 1,
       bloom: 0, wi: 0, fireCd: 0, reload: 0, grenades: 3, rollT: 0, rollCd: 0, rdx: 0, rdy: 0, lastHurt: -10,
-      disguised: !!this.def.disguise, cover: 1,
+      disguised: !!this.def.disguise, cover: 1, crouch: false,
     };
   }
   addActor(a) { a.id = this.nextId++; this.actors.push(a); return a; }
@@ -338,7 +338,7 @@ export class Game {
     // steady aim: hold the aim stick inside the inner ring (or right mouse) without firing.
     // The Garand settles into a precise, high-damage shot; the Thompson tightens a little.
     if ((inp.steadyAim || (W0.semi && inp.aiming)) && !(inp.firing && !W0.semi) && P.reload <= 0 && !P.cook) {
-      const rate = (mlen > 0.3 ? 0.45 : 1) / (W0.steady ? 0.75 : 0.5);
+      const rate = (mlen > 0.3 ? 0.45 : 1) / (W0.steady ? 0.75 : 0.5) * (P.crouch ? 1.35 : 1);
       P.steady = Math.min(W0.steady || 0.5, (P.steady || 0) + dt * rate);
     } else if (!inp.firing) P.steady = Math.max(0, (P.steady || 0) - dt * 3);
 
@@ -355,6 +355,10 @@ export class Game {
       }
       if (acts.has('drag') && P.bodyTarget) { P.carry = P.bodyTarget; P.bodyTarget = null; P.steady = 0; this.sfx('thud', 0.3, P.x, P.y); }
     }
+
+    // crouch: slower and quieter, harder to spot, and hidden behind low cover until you shoot
+    if (acts.has('crouch') && !P.boxed && P.rollT <= 0) { P.crouch = !P.crouch; this.sfx('thud', 0.12, P.x, P.y); }
+    if (P.crouch && (acts.has('roll') || P.boxed || P.carry || !P.alive)) P.crouch = false;
 
     // the box: anything loud or busy and you stand up out of it
     if (P.boxed && (inp.firing || inp.fireEdge || acts.has('roll') || acts.has('nadeStart') || acts.has('takedown') || acts.has('crack') || acts.has('tamper') || acts.has('take'))) this.unbox(P);
@@ -382,7 +386,7 @@ export class Game {
       if (t) { const dx = t.x - P.x, dy = t.y - P.y, d = Math.hypot(dx, dy); if (d > 0.55) { vx = dx / d * 5; vy = dy / d * 5; } }
     } else if (P.rollT > 0) { P.rollT -= dt; vx = P.rdx * 8.5; vy = P.rdy * 8.5; }
     else {
-      const sp = P.boxed ? 2.3 : P.carry ? 2.5 : 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
+      const sp = P.boxed ? 2.3 : P.carry ? 2.5 : (P.crouch ? 0.55 : 1) * 4.4 * (W0.moveMul || 1) * (inp.firing ? 0.82 : 1) * (inp.steadyAim && !inp.firing ? 0.75 : 1) * (P.cook ? 0.8 : 1);
       vx = inp.mx * sp; vy = inp.my * sp;
     }
     const slow = L.slowAt(P.x, P.y); vx *= slow; vy *= slow;
@@ -425,7 +429,8 @@ export class Game {
         g.mag--; P.fireCd = 1 / W.rof;
         const st = P.steady || 0;
         const crit = W.steady >= 1 && st >= 1;
-        this.fire(P, W, P.angle, (mlen > 0.2 ? 1.35 : 1) * (1 - st * (W.steady ? 1 : 0.6)) * (1 + P.bloom * 6), crit);
+        this.fire(P, W, P.angle, (mlen > 0.2 ? 1.35 : 1) * (P.crouch ? 0.85 : 1) * (1 - st * (W.steady ? 1 : 0.6)) * (1 + P.bloom * 6), crit);
+        P.lastShot = this.t;
         P.bloom = Math.min(0.6, P.bloom + (W.bloom || 0));
         P.steady = W.semi ? 0 : st * 0.6;
         if (W.bolt && g.mag > 0) setTimeout(() => this.sfx('bolt', 0.6, P.x, P.y), 260);
@@ -725,7 +730,7 @@ export class Game {
       for (let i = 0; i < n && b.alive; i++) {
         b.x += sx; b.y += sy; b.travel += stepLen;
         const tx = Math.floor(b.x), ty = Math.floor(b.y), cov = L.cover(tx, ty);
-        if (cov === 2 || (cov === 1 && ty * L.w + tx !== b.lowTile && (b.lowTile = ty * L.w + tx, b.travel > 1.3 && Math.random() < 0.6))) {
+        if (cov === 2 || (cov === 1 && ty * L.w + tx !== b.lowTile && (b.lowTile = ty * L.w + tx, b.travel > 1.3 && Math.random() < (b.team === 1 && this.players.some(q => q.crouch && q.alive && Math.hypot(q.x - tx - 0.5, q.y - ty - 0.5) < 1.6) ? 0.92 : 0.6)))) {
           if (L.ch(tx, ty) === 'Q') this.hitLamp(tx + 0.5, ty + 0.5);
           this.impact(b, L.ch(tx, ty)); break;
         }
@@ -870,6 +875,13 @@ export class Game {
       canSee = false;
       if (e.state === 'idle' && !e.boxQuip && d < 3 && Math.abs(angDiff(e.angle, toT)) < 1.1) { e.boxQuip = 1; this.say(e, ['Hm? Eine Kiste.', 'Wer hat die Kiste hier...?', 'Nur eine Kiste.'][(Math.random() * 3) | 0], '#ffd27a'); }
     }
+    // crouched: ducked behind low cover you're invisible (until you pop up to shoot); in the open,
+    // idle guards only spot you at shorter range
+    if (canSee && T && T.kind === 'player' && T.crouch && !T.boxed) {
+      const popped = this.t - (T.lastShot || -9) < 0.7;
+      if (!popped && d > 2.2 && !L.losLow(e.x, e.y, T.x, T.y)) canSee = false;
+      else if (e.state === 'idle' && d > vision * 0.7) canSee = false;
+    }
     e.seesP = canSee && T === P && (e.state === 'alert' || Math.abs(angDiff(e.angle, toT)) < 1.1);
 
     let mvx = 0, mvy = 0, spd = st.speed;
@@ -929,7 +941,7 @@ export class Game {
       } else if (canSee && T === P && !P.disguised) {
         const inFov = Math.abs(angDiff(e.angle, toT)) < (e.type === 'mg' ? 0.8 : 1.1);
         const pSpeed = Math.hypot(P.vx, P.vy);
-        if (inFov) e.aware += dt * (d < 4 ? 3 : 0.5 + 1.8 * (vision - d) / vision) * (P.rollT > 0 ? 0.6 : 1);
+        if (inFov) e.aware += dt * (d < 4 ? 3 : 0.5 + 1.8 * (vision - d) / vision) * (P.rollT > 0 ? 0.6 : 1) * (P.crouch ? 0.6 : 1);
         else if (d < 3 && pSpeed > 2.8) e.aware += dt * 1.6;   // hears you running up behind him — creep instead
         else e.aware -= dt * 0.15;
       } else e.aware -= dt * 0.2;

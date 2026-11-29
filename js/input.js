@@ -38,7 +38,7 @@ export class Input {
       });
     });
 
-    const KEYACT = { Space: 'roll', KeyQ: 'swap', KeyR: 'reload', Escape: 'pause', KeyP: 'pause', KeyF: 'takedown', KeyE: 'takedown', KeyB: 'gadget', KeyT: 'tamper', KeyC: 'crack', KeyV: 'signal', KeyX: 'take', KeyH: 'drag' };
+    const KEYACT = { Space: 'roll', KeyQ: 'swap', KeyR: 'reload', Escape: 'pause', KeyP: 'pause', KeyF: 'takedown', KeyE: 'takedown', KeyB: 'gadget', KeyT: 'tamper', KeyC: 'crack', KeyV: 'signal', KeyX: 'take', KeyH: 'drag', KeyZ: 'crouch', ControlLeft: 'crouch' };
     window.addEventListener('keydown', e => {
       if (e.repeat) { e.preventDefault(); return; }
       this.keys.add(e.code);
@@ -129,32 +129,43 @@ export class Input {
       if (this.nade.key || this.nade.mouse) nade = { mouse: true, x: this.mouse.x, y: this.mouse.y };
       else nade = { dx: this.nade.x - this.nade.ox, dy: this.nade.y - this.nade.oy };
     } else if (this.released) { nade = this.released; this.released = null; } // the frame you let go
-    // Semi-auto trigger (used by the Garand): one shot per pull. A pull is either pushing the
-    // stick out past the fire ring, or a light forward flick (a quick outward push) from wherever
-    // you were holding. Rotating at the same distance never fires. Ease back a little to re-arm.
+    // Semi-auto trigger (Garand and other semis): one shot per pull.
+    //  - A pull is pushing the stick out past the fire ring, or a light forward flick.
+    //  - A flick only counts if it starts from a thumb that had SETTLED (held still ~0.1 s).
+    //    Putting your thumb down and sliding out to steady is never read as a flick.
+    //  - After a shot the trigger re-arms when you ease back a little OR settle again anywhere,
+    //    so you can stay in the steady zone and flick shot after shot.
+    //  - Rotating at the same distance never fires.
     let fireEdge = false;
     const T = this.trig, now = performance.now();
     if (this.aim.active) {
       const m = Math.min(1, Math.hypot(this.aim.x, this.aim.y)), a = Math.atan2(this.aim.y, this.aim.x);
+      if (!T.down) { T.down = now; T.settled = null; T.hist = []; T.armed = true; T.prevM = m; }
       T.hist.push({ t: now, m, a });
-      while (T.hist.length && now - T.hist[0].t > 160) T.hist.shift();
-      let low = T.hist[0];
-      for (const h of T.hist) if (h.m < low.m) low = h;
-      const turn = Math.abs(Math.atan2(Math.sin(a - low.a), Math.cos(a - low.a)));
+      while (T.hist.length && now - T.hist[0].t > 120) T.hist.shift();
+      let lo = 1, hi = 0, turnMax = 0;
+      for (const h of T.hist) { lo = Math.min(lo, h.m); hi = Math.max(hi, h.m); turnMax = Math.max(turnMax, Math.abs(Math.atan2(Math.sin(h.a - a), Math.cos(h.a - a)))); }
+      const still = now - T.hist[0].t >= 90 && hi - lo < 0.05 && (m < 0.3 || turnMax < 0.25);
+      if (still) {
+        T.settled = { m, a, t: now };
+        if (!T.armed && now - (T.lastFire || 0) > 150) { T.armed = true; } // settled again: ready for the next flick
+      }
       if (T.armed) {
-        const crossed = m > this.ring && T.prevM <= this.ring;
-        const flick = m - low.m > 0.24 && turn < 0.4 && m > 0.45 && now - (T.lastFire || 0) > 180;
+        const crossed = m > this.ring && T.prevM <= this.ring && now - T.down > 60;
+        const S = T.settled;
+        const flick = !!S && now - S.t < 220 && m - S.m > 0.2 && m > 0.42 &&
+          Math.abs(Math.atan2(Math.sin(a - S.a), Math.cos(a - S.a))) < 0.45;
         if (crossed || flick) {
-          fireEdge = true; T.armed = false; T.peak = m; T.hist = []; T.lastFire = now;
+          fireEdge = true; T.armed = false; T.peak = m; T.lastFire = now; T.settled = null;
           // shoot where you were aiming before the flick, not where the thumb slid to
-          ax = Math.cos(low.a); ay = Math.sin(low.a);
+          if (S && (flick || now - S.t < 220)) { ax = Math.cos(S.a); ay = Math.sin(S.a); }
         }
       } else {
         T.peak = Math.max(T.peak, m);
-        if (m < T.peak - 0.12 || m < 0.25) T.armed = true;
+        if (m < T.peak - 0.08 || m < 0.25) { T.armed = true; T.settled = null; }
       }
       T.prevM = m;
-    } else { T.hist = []; T.armed = true; T.prevM = 0; }
+    } else { T.hist = []; T.armed = true; T.prevM = 0; T.down = 0; T.settled = null; }
     if (this.mouse.used && !this.aim.active) { fireEdge = this.mouse.down && !T.prevMouse; }
     T.prevMouse = this.mouse.down;
     const acts = new Set(this.actions); this.actions.clear();
