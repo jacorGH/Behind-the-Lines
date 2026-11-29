@@ -63,6 +63,7 @@
         <div><b>TAKEDOWN</b> sneak up behind a guard</div>
       </div>
       <button id="start">OPEN BRIEFING</button>
+      <button id="ctl-open" class="alt">CONTROLS</button>
       <p class="hint">Best in landscape · Desktop: WASD, mouse (right-click to steady), Space dive, hold G grenade, F takedown, Q swap, R reload</p>
     </div>
   </div>
@@ -74,12 +75,33 @@
       <button id="restart" class="alt">RESTART MISSION</button>
       <button id="quit" class="alt">MISSION SELECT</button>
       <button id="wp-btn" class="alt">WAYPOINT: NEAR THE GOAL</button>
+      <button id="ctl-open2" class="alt">CONTROLS</button>
       <div id="coop-box">
         <button id="invite" class="coop">✉ INVITE A FRIEND — CO-OP</button>
         <div id="coop-info"></div>
         <button id="share" class="coop">SEND INVITE BY TEXT</button>
       </div>
     </div>
+  </div>
+
+  <div id="controls" class="menu">
+    <div class="card ctl">
+      <div class="kicker">SETTINGS</div>
+      <h1>CONTROLS</h1>
+      <div class="ctl-row"><span>Button size</span><div class="seg" data-key="size"><button data-v="s">S</button><button data-v="m">M</button><button data-v="l">L</button></div></div>
+      <div class="ctl-row"><span>Button opacity</span><div class="seg" data-key="opacity"><button data-v="low">LOW</button><button data-v="med">MED</button><button data-v="high">HIGH</button></div></div>
+      <div class="ctl-row"><span>Left-handed<small>Move on the right, aim on the left</small></span><div class="seg" data-key="mirror"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <div class="ctl-row"><span>Button layout<small>Drag each button where your thumbs want it</small></span><div class="seg"><button id="lay-edit">MOVE</button><button id="lay-reset">RESET</button></div></div>
+      <div class="ctl-sub">GESTURES</div>
+      <div class="ctl-row"><span>Swipe to dive<small>A quick swipe on the move side dives that way</small></span><div class="seg" data-key="swipeDive"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <div class="ctl-row"><span>Tap the HUD<small>Tap the ammo count to reload, the weapon name to swap</small></span><div class="seg" data-key="tapHud"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <div class="ctl-row"><span>Hide replaced buttons<small>Drop DIVE / SWAP / RELOAD when a gesture covers them</small></span><div class="seg" data-key="hideReplaced"><button data-v="0">OFF</button><button data-v="1">ON</button></div></div>
+      <button id="ctl-done">DONE</button>
+    </div>
+  </div>
+  <div id="layout-bar">
+    <span>Drag the buttons where your thumbs want them</span>
+    <button id="lay-reset2" class="alt">RESET</button><button id="lay-done">DONE</button>
   </div>
 
   <div id="join" class="menu">

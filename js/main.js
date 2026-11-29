@@ -15,17 +15,94 @@ import { Briefing, dossierLines } from './briefing.js';
 // then back to Brussels where the line began
 const MISSIONS = [MISSION1, MISSION_HEIST, MISSION_TRAIN, MISSION2, MISSION_VAN];
 let mi = 0;
-let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return [l[0], l[1], GADGETS[l[2]] ? l[2] : 'box']; } catch { } return ['thompson', 'garand', 'box']; })();
+function isUnlocked(id) {
+  if (!GADGETS[id]) return false;
+  if (!GADGETS[id].lockHint) return true;
+  try { return !!((JSON.parse(localStorage.getItem('btl-progress') || '{}').unlocks || {})[id]); } catch { return false; }
+}
+let loadout = (() => { try { const l = JSON.parse(localStorage.getItem('btl-loadout')); if (l && WEAPONS[l[0]] && WEAPONS[l[1]]) return [l[0], l[1], isUnlocked(l[2]) ? l[2] : 'smoke']; } catch { } return ['thompson', 'garand', 'smoke']; })();
 let escortPref = (() => { try { return localStorage.getItem('btl-escort') === 'wait' ? 'wait' : 'follow'; } catch { return 'follow'; } })();
 const saveEscort = () => { try { localStorage.setItem('btl-escort', escortPref); } catch { } };
 const saveLoadout = () => { try { localStorage.setItem('btl-loadout', JSON.stringify(loadout)); } catch { } };
 const loadProgress = () => { try { return JSON.parse(localStorage.getItem('btl-progress') || '{}'); } catch { return {}; } };
 const saveProgress = (p) => { try { localStorage.setItem('btl-progress', JSON.stringify(p)); } catch { } };
+// gadgets with a lockHint must be found in a mission first
+
+function unlock(id, P) {
+  if (!game || P !== game.player) return;
+  const p = loadProgress(); p.unlocks = { ...(p.unlocks || {}), [id]: true }; saveProgress(p);
+  loadout[2] = id; try { localStorage.setItem('btl-loadout', JSON.stringify(loadout)); } catch { }
+}
 
 const $ = (id) => document.getElementById(id);
 const cv = $('game');
 const R = new Renderer(cv);
 const input = new Input(cv);
+
+// ------------------------------------------------------------------ controls settings
+const CTL_DEFAULT = { size: 'm', opacity: 'high', mirror: '0', swipeDive: '0', tapHud: '0', hideReplaced: '0', layout: null };
+let ctl = (() => { try { return { ...CTL_DEFAULT, ...JSON.parse(localStorage.getItem('btl-controls') || '{}') }; } catch { return { ...CTL_DEFAULT }; } })();
+const saveCtl = () => { try { localStorage.setItem('btl-controls', JSON.stringify(ctl)); } catch { } };
+const MOVABLE = ['gadget', 'swap', 'reload', 'grenade', 'roll'];
+const actBtn = a => document.querySelector(`#btns [data-act="${a}"]`);
+function applyControls() {
+  document.documentElement.style.setProperty('--bscale', { s: 0.82, m: 1, l: 1.22 }[ctl.size] || 1);
+  document.body.dataset.opacity = ctl.opacity;
+  document.body.classList.toggle('mirror', ctl.mirror === '1');
+  document.body.classList.toggle('tap-hud', ctl.tapHud === '1');
+  input.mirror = ctl.mirror === '1'; input.swipeDive = ctl.swipeDive === '1';
+  const hide = ctl.hideReplaced === '1';
+  actBtn('roll').classList.toggle('gone', hide && ctl.swipeDive === '1');
+  actBtn('swap').classList.toggle('gone', hide && ctl.tapHud === '1');
+  actBtn('reload').classList.toggle('gone', hide && ctl.tapHud === '1');
+  $('btns').classList.toggle('custom', !!ctl.layout);
+  for (const a of MOVABLE) {
+    const b = actBtn(a), p = ctl.layout && ctl.layout[a];
+    b.style.left = p ? `${p[0] * 100}vw` : ''; b.style.top = p ? `${p[1] * 100}vh` : '';
+  }
+  document.querySelectorAll('#controls .seg[data-key]').forEach(sg => sg.querySelectorAll('button').forEach(b => b.classList.toggle('sel', ctl[sg.dataset.key] === b.dataset.v)));
+}
+let ctlFrom = 'title';
+function openControls(from) { ctlFrom = from; applyControls(); screen('controls'); }
+document.querySelectorAll('#controls .seg[data-key] button').forEach(b => b.addEventListener('click', () => { ctl[b.parentElement.dataset.key] = b.dataset.v; saveCtl(); applyControls(); }));
+// layout editor: drag the real HUD buttons around
+let editing = false;
+function startLayoutEdit() {
+  editing = true; input.editing = true; document.body.classList.add('editing');
+  for (const s of ['title', 'pause', 'end', 'briefing', 'join', 'controls']) $(s).classList.remove('show');
+  $('hud').classList.add('show');
+  if (!ctl.layout) { // start from where the buttons sit now (the HUD has to be showing to measure)
+    applyControls();
+    const lay = {};
+    for (const a of MOVABLE) { const r = actBtn(a).getBoundingClientRect(); lay[a] = [(r.left + r.width / 2) / innerWidth, (r.top + r.height / 2) / innerHeight]; }
+    ctl.layout = lay;
+  }
+  applyControls();
+}
+function endLayoutEdit() {
+  editing = false; input.editing = false; document.body.classList.remove('editing');
+  saveCtl(); applyControls(); openControls(ctlFrom);
+}
+for (const a of MOVABLE) {
+  const b = actBtn(a); let drag = null;
+  b.addEventListener('pointerdown', e => { if (!editing) return; drag = { id: e.pointerId }; try { b.setPointerCapture(e.pointerId); } catch { } });
+  b.addEventListener('pointermove', e => {
+    if (!editing || !drag || drag.id !== e.pointerId) return;
+    const x = Math.max(30, Math.min(innerWidth - 30, e.clientX)), y = Math.max(30, Math.min(innerHeight - 30, e.clientY));
+    ctl.layout[a] = [x / innerWidth, y / innerHeight]; b.style.left = `${x}px`; b.style.top = `${y}px`;
+  });
+  const end = () => { if (drag) { drag = null; saveCtl(); applyControls(); } };
+  b.addEventListener('pointerup', end); b.addEventListener('pointercancel', end);
+}
+$('lay-edit').onclick = startLayoutEdit;
+$('lay-done').onclick = endLayoutEdit;
+const resetLayout = () => { ctl.layout = null; saveCtl(); applyControls(); if (editing) startLayoutEdit(); };
+$('lay-reset').onclick = resetLayout; $('lay-reset2').onclick = resetLayout;
+$('ctl-done').onclick = () => screen(ctlFrom);
+// tap-the-HUD gestures
+$('weapon').addEventListener('pointerdown', e => { if (ctl.tapHud !== '1' || editing) return; e.preventDefault(); e.stopPropagation(); input.actions.add('swap'); });
+$('ammo').addEventListener('pointerdown', e => { if (ctl.tapHud !== '1' || editing) return; e.preventDefault(); e.stopPropagation(); input.actions.add('reload'); });
+applyControls();
 const brief = new Briefing($('map'), $('paper'));
 const aar = new Briefing(null, $('aar'));
 let game = null, paused = false, last = performance.now(), toastT = 0;
@@ -44,14 +121,14 @@ document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('visibilitychange', () => { if (document.hidden && game && game.state === 'play') setPaused(true); });
 
 function screen(id) {
-  for (const s of ['title', 'pause', 'end', 'briefing', 'join']) $(s).classList.toggle('show', s === id);
-  $('hud').classList.toggle('show', !id || id === 'pause');
+  for (const s of ['title', 'pause', 'end', 'briefing', 'join', 'controls']) $(s).classList.toggle('show', s === id);
+  $('hud').classList.toggle('show', !id || id === 'pause' || (id === 'controls' && paused));
 }
 
 function start() {
   initAudio();
   const M = MISSIONS[mi];
-  game = new Game(M, { message, onEnd }, loadout, { escort: escortPref, name: myName() || 'Lead' });
+  game = new Game(M, { message, onEnd, unlock }, loadout, { escort: escortPref, name: myName() || 'Lead' });
   R.setGame(game);
   paused = false;
   screen(null);
@@ -127,16 +204,16 @@ function renderLoadout() {
       <div class="lo-gun"><b>${W.name}</b><span>${W.desc}</span></div>
       <button class="lo-arrow" data-slot="${slot}" data-dir="1">▶</button></div>`;
   }).join('') + (() => {
-    const G = GADGETS[loadout[2]];
+    const G = GADGETS[loadout[2]], locked = LOADOUT.gadget.filter(id => !isUnlocked(id));
     return `<div class="lo-row"><div class="lo-label">GADGET</div>
       <button class="lo-arrow" data-slot="2" data-dir="-1">◀</button>
       <div class="lo-gun"><b>${G.name}</b><span>${G.desc}</span></div>
-      <button class="lo-arrow" data-slot="2" data-dir="1">▶</button></div>`;
+      <button class="lo-arrow" data-slot="2" data-dir="1">▶</button></div>${locked.length ? `<div class="lo-lock">🔒 ${locked.length} more to find. ${GADGETS[locked[0]].lockHint}</div>` : ''}`;
   })() + escortRow();
   const et = el.querySelector('.lo-escort');
   if (et) et.onclick = () => { escortPref = escortPref === 'wait' ? 'follow' : 'wait'; saveEscort(); sfx('click', 0.6); renderLoadout(); };
   el.querySelectorAll('.lo-arrow').forEach(b => b.onclick = () => {
-    const slot = +b.dataset.slot, list = slot === 2 ? LOADOUT.gadget : slot ? LOADOUT.secondary : LOADOUT.primary;
+    const slot = +b.dataset.slot, list = slot === 2 ? LOADOUT.gadget.filter(isUnlocked) : slot ? LOADOUT.secondary : LOADOUT.primary;
     const i = (list.indexOf(loadout[slot]) + +b.dataset.dir + list.length) % list.length;
     if (list.indexOf(loadout[slot]) < 0) loadout[slot] = list[0]; else loadout[slot] = list[i];
     saveLoadout(); sfx('reload', 0.5); renderLoadout();
@@ -415,6 +492,8 @@ function leaveCoop(reason) {
   if (reason) message(reason, 2.4);
 }
 $('invite').onclick = startHosting;
+$('ctl-open').onclick = () => openControls('title');
+$('ctl-open2').onclick = () => openControls('pause');
 $('wp-btn').textContent = WP_LABEL[waypoint];
 $('wp-btn').onclick = () => { waypoint = WP_MODES[(WP_MODES.indexOf(waypoint) + 1) % WP_MODES.length]; try { localStorage.setItem('btl-waypoint', waypoint); } catch { } $('wp-btn').textContent = WP_LABEL[waypoint]; };
 $('share').onclick = sendInvite;

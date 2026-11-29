@@ -26,6 +26,7 @@ export class Input {
     document.querySelectorAll('[data-act]').forEach(b => {
       b.addEventListener('pointerdown', e => {
         e.preventDefault(); e.stopPropagation();
+        if (this.editing) return;
         const act = b.dataset.act;
         if (act === 'grenade') {
           this.nade = { id: e.pointerId, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY, mouse: e.pointerType === 'mouse' };
@@ -60,9 +61,10 @@ export class Input {
       this.mouse.x = e.clientX; this.mouse.y = e.clientY;
       return;
     }
-    const side = e.clientX < window.innerWidth * 0.5 ? 'move' : 'aim';
+    if (this.editing) return;
+    const side = (e.clientX < window.innerWidth * 0.5) !== !!this.mirror ? 'move' : 'aim';
     for (const s of Object.values(this.sticks)) if (s.side === side) return;
-    this.sticks[e.pointerId] = { side, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY };
+    this.sticks[e.pointerId] = { side, ox: e.clientX, oy: e.clientY, x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now() };
     this.update();
   }
   moveP(e) {
@@ -85,6 +87,12 @@ export class Input {
       if (e.button === 0) this.mouse.down = false;
       if (e.button === 2) this.mouse.rdown = false;
       return;
+    }
+    // swipe-to-dive gesture: a quick, decisive swipe on the move side
+    const st = this.sticks[e.pointerId];
+    if (st && st.side === 'move' && this.swipeDive) {
+      const dx = e.clientX - st.sx, dy = e.clientY - st.sy, d = Math.hypot(dx, dy);
+      if (performance.now() - st.t0 < 230 && d > 50) { this.actions.add('roll'); this.rollDir = { x: dx / d, y: dy / d }; }
     }
     delete this.sticks[e.pointerId];
     this.update();
@@ -150,6 +158,7 @@ export class Input {
     if (this.mouse.used && !this.aim.active) { fireEdge = this.mouse.down && !T.prevMouse; }
     T.prevMouse = this.mouse.down;
     const acts = new Set(this.actions); this.actions.clear();
-    return { mx, my, ax, ay, aiming, firing, fireEdge, steadyAim, acts, nade, touch: !this.mouse.used };
+    const rollDir = acts.has('roll') ? this.rollDir || null : null; this.rollDir = null;
+    return { mx, my, ax, ay, aiming, firing, fireEdge, steadyAim, acts, nade, rollDir, touch: !this.mouse.used };
   }
 }

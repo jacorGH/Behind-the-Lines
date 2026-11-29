@@ -654,6 +654,15 @@ export class Renderer {
   drawPickup(p) {
     const ctx = this.ctx, z = 0.25 + Math.sin(p.bob) * 0.08, [x, y, f] = this.P(p.x, p.y, z), s = this.ppu * f * (p.small ? 0.8 : 1);
     ctx.fillStyle = 'rgba(0,0,0,0.25)'; const [gx, gy] = this.P(p.x, p.y); ctx.beginPath(); ctx.ellipse(gx, gy, s * 0.25, s * 0.15, 0, 0, 7); ctx.fill();
+    if (p.type === 'box') { // a folded-down ration box, flaps up
+      const w = s * 0.34, h = s * 0.26;
+      ctx.fillStyle = '#8a6a3e'; ctx.fillRect(x - w, y - h * 0.3, w * 2, h);
+      ctx.fillStyle = '#b89460'; ctx.fillRect(x - w, y - h * 1.1, w * 2, h * 0.8);
+      ctx.fillStyle = 'rgba(210,190,140,.9)'; ctx.fillRect(x - w * 0.15, y - h * 1.1, w * 0.3, h * 0.8);
+      ctx.strokeStyle = `rgba(255,214,110,${0.35 + Math.sin(p.bob * 2) * 0.2})`; ctx.lineWidth = 2 * this.dpr;
+      ctx.strokeRect(x - w - 3 * this.dpr, y - h * 1.1 - 3 * this.dpr, w * 2 + 6 * this.dpr, h * 1.9 + 6 * this.dpr);
+      return;
+    }
     if (p.type === 'w') {
       const lk = LOOK[p.gun] || { len: 0.7 }, a = p.a || 0.6, L2 = lk.len * s * 0.9;
       ctx.save(); ctx.translate(x, y); ctx.rotate(a);

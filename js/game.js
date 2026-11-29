@@ -22,9 +22,9 @@ export const WEAPONS = {
   luger:    { rof: 2, dmg: 10, spread: 0.09, speed: 40, range: 11, snd: 'pistol' },
 };
 for (const W of Object.values(WEAPONS)) if (W.name) { W.maxReserve = Math.round(W.reserve * 1.6); W.ring = W.semi ? 0.8 : 0.58; }
-export const LOADOUT = { primary: ['thompson', 'grease', 'bar', 'shotgun'], secondary: ['garand', 'springfield', 'sten', 'welrod'], gadget: ['box', 'smoke'] };
+export const LOADOUT = { primary: ['thompson', 'grease', 'bar', 'shotgun'], secondary: ['garand', 'springfield', 'sten', 'welrod'], gadget: ['smoke', 'box'] };
 export const GADGETS = {
-  box: { name: 'Cardboard Box', short: 'BOX', desc: 'Keep still and guards look right past it.' },
+  box: { name: 'Cardboard Box', short: 'BOX', desc: 'Keep still and guards look right past it.', lockHint: 'Somewhere in the Paris mission there\'s a box worth keeping.' },
   smoke: { name: 'Smoke Canisters ×2', short: 'SMOKE', desc: 'Blinds guards and searchlights.' },
 };
 const TAMPER = 1.3;      // seconds at a field radio to send fake orders and jam it
@@ -147,6 +147,7 @@ export class Game {
         this.actors.push(e); break;
       }
       case 'B': this.barrels.push({ x: s.x, y: s.y, r: 0.34, hp: 25, alive: true }); break;
+      case 'k': this.pickups.push({ type: 'box', x: s.x, y: s.y, alive: true, bob: 0 }); break;
       case 'h': case 'a': case 'g': this.pickups.push({ type: s.c, x: s.x, y: s.y, alive: true, bob: Math.random() * 6 }); break;
     }
   }
@@ -157,7 +158,7 @@ export class Game {
     return {
       x, y, r: 0.32, angle: -Math.PI / 2, walk: 0, flash: 0, alive: true, vx: 0, vy: 0,
       kind: 'player', team: 0, hp: 100, maxHp: 100, netId, name,
-      guns: loadout.slice(0, 2).map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), gadget: loadout[2] || 'box', gadgetUses: loadout[2] === 'smoke' ? 2 : 1,
+      guns: loadout.slice(0, 2).map(id => ({ id, mag: WEAPONS[id].mag, reserve: WEAPONS[id].reserve })), gadget: loadout[2] || 'smoke', gadgetUses: (loadout[2] || 'smoke') === 'smoke' ? 2 : 1,
       bloom: 0, wi: 0, fireCd: 0, reload: 0, grenades: 3, rollT: 0, rollCd: 0, rdx: 0, rdy: 0, lastHurt: -10,
       disguised: !!this.def.disguise, cover: 1,
     };
@@ -181,7 +182,7 @@ export class Game {
   setRemoteInput(netId, i) {
     const prev = this.remote.get(netId);
     const acts = new Set(prev ? prev.acts : []); for (const a of i.acts || []) acts.add(a);
-    this.remote.set(netId, { ...i, acts, fireEdge: !!(i.fireEdge || (prev && prev.fireEdge)), nade: null });
+    this.remote.set(netId, { ...i, acts, fireEdge: !!(i.fireEdge || (prev && prev.fireEdge)), rollDir: i.rollDir || (prev && prev.rollDir) || null, nade: null });
   }
   nearestPlayer(o) {
     let best = this.player, bd = Infinity;
@@ -219,7 +220,7 @@ export class Game {
         if (!(pin.acts instanceof Set)) pin.acts = new Set(pin.acts || []);
       }
       this.cur = pl; this.updatePlayer(dt, pin, pl); this.cur = null;
-      if (pl !== P) { pin.acts = new Set(); pin.fireEdge = false; }
+      if (pl !== P) { pin.acts = new Set(); pin.fireEdge = false; pin.rollDir = null; }
       this.updateRespawn(pl, dt);
     }
     // the local player's prompts, for the HUD
@@ -371,7 +372,7 @@ export class Game {
     // dive / roll
     P.rollCd -= dt;
     if (acts.has('roll') && P.rollCd <= 0 && P.rollT <= 0 && P.tdT <= 0) {
-      const a = mlen > 0.2 ? Math.atan2(inp.my, inp.mx) : P.angle;
+      const a = inp.rollDir ? Math.atan2(inp.rollDir.y, inp.rollDir.x) : mlen > 0.2 ? Math.atan2(inp.my, inp.mx) : P.angle;
       P.rdx = Math.cos(a); P.rdy = Math.sin(a); P.rollT = 0.34; P.rollCd = 0.85;
       this.sfx('roll', 0.7); this.dust(P.x, P.y, 6);
     }
@@ -1450,6 +1451,12 @@ export class Game {
         if (own) {
           if (own.reserve < WEAPONS[p.gun].maxReserve) { own.reserve = Math.min(WEAPONS[p.gun].maxReserve, own.reserve + WEAPONS[p.gun].mag); text = `+${WEAPONS[p.gun].name.toUpperCase()} AMMO`; }
         }
+      }
+      else if (p.type === 'box') { // the hidden unlock: you found *the* box
+        P.gadget = 'box'; P.gadgetUses = 1; P.gadgetCd = 0.4; text = 'CARDBOARD BOX!';
+        this.sfx('sting', 0.9);
+        this.announce('You found a Cardboard Box. It\'s yours to keep — tap BOX to climb in.', 3);
+        if (this.hooks.unlock) this.hooks.unlock('box', P);
       }
       if (text) { p.alive = false; this.sfx('pickup', 0.7); this.fxText(text, p.x, p.y, '#e8f5c8'); }
     }

@@ -39,8 +39,6 @@ canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh;
   transition: transform .08s, background .08s;
 }
 #btns button.on { transform: scale(.9); background: rgba(255,200,120,.45); }
-.b-big { width: 64px; height: 64px; font-size: 12px; }
-.b-small { width: 50px; height: 50px; font-size: 9px; }
 #nade-count {
   position: absolute; top: -4px; right: -4px; background: #c9a24a; color: #1b1f14; border-radius: 10px;
   min-width: 20px; height: 20px; font-size: 12px; line-height: 20px;
@@ -252,3 +250,46 @@ h2 { font-size: 18px; font-weight: 800; color: #ffd36e; }
 #btn-gadget .gc { position: absolute; top: -4px; right: -4px; background: #9aa39a; color: #1b1f14; border-radius: 9px; min-width: 18px; height: 18px; font-size: 11px; line-height: 18px; }
 #btn-drag { background: rgba(90,80,60,.92); }
 #btn-drag.hide { background: rgba(60,110,50,.95); }
+
+/* ---------- Controls settings ---------- */
+:root { --bscale: 1; }
+.b-big { width: calc(64px * var(--bscale)); height: calc(64px * var(--bscale)); font-size: calc(12px * var(--bscale)); }
+.b-small { width: calc(50px * var(--bscale)); height: calc(50px * var(--bscale)); font-size: calc(9px * var(--bscale)); }
+body[data-opacity="low"] #btns button { opacity: .45; }
+body[data-opacity="med"] #btns button { opacity: .72; }
+#btns button.gone { display: none; }
+body.mirror #btns:not(.custom) { right: auto; left: calc(14px + env(safe-area-inset-left)); direction: rtl; }
+#btns.custom button { position: fixed; transform: translate(-50%, -50%); }
+#btns.custom button.on { transform: translate(-50%, -50%) scale(.9); }
+#btns.custom > span { display: none; }
+body.tap-hud #weapon, body.tap-hud #ammo { pointer-events: auto; cursor: pointer; }
+body.tap-hud #weapon { text-decoration: underline dotted rgba(255,255,255,.4); text-underline-offset: 3px; }
+#tr { pointer-events: none; }
+.ctl { width: min(520px, 100%); }
+.ctl h1 { margin-bottom: 6px; }
+.ctl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px dashed rgba(255,255,255,.1); }
+.ctl-row > span { font-size: 14px; font-weight: 700; color: #eee6cf; }
+.ctl-row small { display: block; font-size: 11px; font-weight: 500; opacity: .6; margin-top: 2px; }
+.ctl-sub { margin-top: 10px; font-size: 11px; letter-spacing: .3em; color: #c9a24a; font-weight: 800; }
+.seg { display: flex; flex: none; border: 1px solid #6a6a50; border-radius: 4px; overflow: hidden; }
+.card .seg button { margin: 0; width: auto; padding: 8px 11px; font-size: 11px; letter-spacing: .08em; border-radius: 0; background: transparent; color: #eee6cf; border: 0; border-left: 1px solid #6a6a50; }
+.card .seg button:first-child { border-left: 0; }
+.card .seg button.sel { background: #c9a24a; color: #1b1f14; }
+#layout-bar {
+  position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 30; display: none;
+  align-items: center; gap: 8px; background: rgba(28,30,22,.95); border: 1px solid #c9a24a; border-radius: 6px; padding: 6px 8px 6px 12px;
+  color: #eee6cf; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+#layout-bar button { padding: 7px 12px; font-size: 12px; font-weight: 800; border-radius: 4px; background: #c9a24a; color: #1b1f14; border: 0; }
+#layout-bar button.alt { background: transparent; color: #eee6cf; border: 1px solid #6a6a50; }
+body.editing #layout-bar { display: flex; }
+body.editing #tl, body.editing #tr, body.editing #btn-pause, body.editing #coop-chip, body.editing #toast { visibility: hidden; }
+body.editing #btns button { outline: 2px dashed #ffd36e; outline-offset: 3px; touch-action: none; }
+body.editing #btns button.gone { display: block; opacity: .3; }
+.lo-lock { font-size: 10px; text-align: center; opacity: .65; margin-top: 2px; font-style: italic; }
+@media (max-height: 480px) {
+  .ctl { padding: 14px 18px; }
+  .ctl h1 { font-size: 24px; margin: 2px 0 4px; }
+  .ctl-row { padding: 4px 0; }
+  .ctl-row small { font-size: 10px; }
+}

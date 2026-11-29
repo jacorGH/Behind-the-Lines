@@ -28,7 +28,7 @@ Five missions along the Comet Line escape route, playable solo or in co-op with 
 ## Radios and gadgets
 - **Field radios (📻 on a table):** stand next to one and tap **TAMPER** (about a second). That jams it and sends fake orders: up to 3 nearby idle guards walk off to a far post and leave the map. A guard who spots you on the way snaps out of it.
 - **Reinforcements:** on missions with a radio, the first alarm calls in a truck-load (3 men) about 8 seconds later. If the radio was jammed or blown up first, nobody comes.
-- **GADGET slot** (third row in the loadout, button left of SWAP):
+- **GADGET slot** (third row in the loadout, button left of SWAP). The box is an unlock, see above:
   - **Cardboard Box:** tap to climb in, tap again (OUT) to climb out. Keep still and guards and searchlights look straight past you. Walk around and guards slowly get suspicious ("Eine Kiste... die läuft?"). Get caught and you hear *that* "!" sting. Firing, diving, a grenade or a takedown pops you out. Dogs can still smell you.
   - **Smoke Canisters ×2:** tap to throw toward where you're aiming. The cloud blocks guard and searchlight sight for about 10 seconds.
 
@@ -59,6 +59,12 @@ Push to GitHub and turn on Pages (root folder). There's no build step and nothin
 - **NADE:** hold to pull the pin and start cooking (3 s fuse), drag your thumb to place the throw, let go to throw. The arc and blast radius are previewed. Hold it too long and it goes off in your hand. A quick tap auto-targets.
 - **TAKEDOWN:** a button floats over the guard's head when you're behind an unaware guard. It's a silent kill, but a guard who finds the body raises the alarm.
 - **DRAG BODY:** stand over a body and tap it to drag it (you move slowly and can't shoot). Tap again to drop it. If you're beside a hedge, tree, crate, rock or bench, the button turns green and says **HIDE BODY**, and that body can never be found. Firing, diving or a grenade drops it where you stand.
+- **CONTROLS (title screen and pause menu):**
+  - **Button size and opacity:** S/M/L sizes; low, medium or high opacity.
+  - **Left-handed:** move on the right, aim on the left, buttons on the left.
+  - **Button layout:** tap **MOVE** and drag any action button anywhere, then tap **DONE**. **RESET** puts them back.
+  - **Gestures (all opt-in):** a quick swipe on the move side dives that way. Tap the ammo count to reload and the weapon name to swap. **Hide replaced buttons** removes DIVE / SWAP / RELOAD when a gesture covers them.
+- **Gadgets:** Smoke is the starting gadget. The **Cardboard Box** has to be found first: it's hidden in a storeroom in the Paris mission. Pick it up and it's yours for every mission after.
 - **Waypoint (pause menu):** *Near the goal* (default) shows a faint yellow marker only within about 25 m of the objective. *Always on* keeps an edge pointer with the distance. *Off* hides it.
 - **DIVE / SWAP / RELOAD** work as before.
 - **Searchlights** alert everything nearby if they catch you or your airmen. Three hits on the tower knocks the light out.

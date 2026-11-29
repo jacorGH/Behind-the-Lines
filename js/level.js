@@ -32,7 +32,7 @@ export const TILES = {
 };
 // P player, A held airman, F airman already with you, E rifleman, V patrolling rifleman,
 // U MP40 trooper, M MG42, O officer, S searchlight tower, B barrel, h/a/g pickups
-const SPAWN_CHARS = 'PAFEVUMOSDKCYJBhag%';   // % = field radio   // Y = main objective (safe), J = bonus objective (files)
+const SPAWN_CHARS = 'PAFEVUMOSDKCYJBhag%k';   // % = field radio   // Y = main objective (safe), J = bonus objective (files)
 
 export class Level {
   constructor(def) {

@@ -210,12 +210,12 @@ Object.assign(Game.prototype, {
 // guest input, packed for the wire; one-shot actions accumulate between sends
 export class InputPacker {
   constructor() { this.acts = new Set(); this.fireEdge = false; this.last = null; }
-  add(ui) { for (const a of ui.acts || []) if (a !== 'pause') this.acts.add(a); if (ui.fireEdge) this.fireEdge = true; this.last = ui; }
+  add(ui) { for (const a of ui.acts || []) if (a !== 'pause') this.acts.add(a); if (ui.fireEdge) this.fireEdge = true; if (ui.rollDir) this.rollDir = ui.rollDir; this.last = ui; }
   take() {
     const u = this.last || {};
     const o = { mx: r2(u.mx || 0), my: r2(u.my || 0), ax: r2(u.ax || 0), ay: r2(u.ay || 0), aiming: !!u.aiming, firing: !!u.firing, steadyAim: !!u.steadyAim, touch: u.touch !== false,
-      fireEdge: this.fireEdge, acts: [...this.acts], nadeTarget: u.nadeTarget ? { x: r2(u.nadeTarget.x), y: r2(u.nadeTarget.y) } : null };
-    this.acts.clear(); this.fireEdge = false;
+      fireEdge: this.fireEdge, acts: [...this.acts], rollDir: this.rollDir || null, nadeTarget: u.nadeTarget ? { x: r2(u.nadeTarget.x), y: r2(u.nadeTarget.y) } : null };
+    this.acts.clear(); this.fireEdge = false; this.rollDir = null;
     return o;
   }
 }
