@@ -58,7 +58,7 @@ Push to GitHub and turn on Pages (root folder). There's no build step and nothin
   - **M1 Garand:** semi-auto, one shot per pull. Hold the aim until the line turns gold (STEADY), then give a light forward flick. The shot does 2.4× damage and reaches further. Rotating while held never fires. To fire fast, push out, ease back a little, push out again.
 - **NADE:** hold to pull the pin and start cooking (3 s fuse), drag your thumb to place the throw, let go to throw. The arc and blast radius are previewed. Hold it too long and it goes off in your hand. A quick tap auto-targets.
 - **TAKEDOWN:** a button floats over the guard's head when you're behind an unaware guard. It's a silent kill, but a guard who finds the body raises the alarm.
-- **CROUCH** (button left of NADE; Z or Ctrl on desktop): toggles crouching.
+- **CROUCH** (button left of NADE, or **double-tap in the same spot** on either side; Z or Ctrl on desktop): toggles crouching.
   - You move at about half speed and can't be heard coming up behind a guard.
   - Idle guards only spot you at shorter range and get suspicious more slowly.
   - Behind low cover (sandbags, crates, low walls) you're hidden from guards past about two tiles until you shoot. For 0.7 s after each shot they can see you.
@@ -71,7 +71,9 @@ Push to GitHub and turn on Pages (root folder). There's no build step and nothin
   - **Button size and opacity:** S/M/L sizes; low, medium or high opacity.
   - **Left-handed:** move on the right, aim on the left, buttons on the left.
   - **Button layout:** tap **MOVE** and drag any action button anywhere, then tap **DONE**. **RESET** puts them back.
-  - **Gestures (all opt-in):** a quick swipe on the move side dives that way. Tap the ammo count to reload and the weapon name to swap. **Hide replaced buttons** removes DIVE / SWAP / RELOAD when a gesture covers them.
+  - **DIVE and CROUCH act when you lift your thumb.** If your thumb lands on one and slides off, that touch becomes the stick instead, so a thumb heading for the aim stick can't roll you by accident.
+  - **Double-tap to crouch** (on by default): two quick taps in the same spot.
+  - **Other gestures (opt-in):** a fast, long, straight swipe on the move side dives that way (short nudges and slow drags never dive). Tap the ammo count to reload and the weapon name to swap. **Hide replaced buttons** removes DIVE / SWAP / RELOAD when a gesture covers them.
 - **Gadgets:** Smoke is the starting gadget. The **Cardboard Box** has to be found first: it's hidden in a storeroom in the Paris mission. Pick it up and it's yours for every mission after.
 - **Waypoint (pause menu):** *Near the goal* (default) shows a faint yellow marker only within about 25 m of the objective. *Always on* keeps an edge pointer with the distance. *Off* hides it.
 - **DIVE / SWAP / RELOAD** work as before.

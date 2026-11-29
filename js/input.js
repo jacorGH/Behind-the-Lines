@@ -33,6 +33,13 @@ export class Input {
           this.actions.add('nadeStart'); b.classList.add('on');
           return;
         }
+        // DIVE and CROUCH sit where the aim thumb lands: they act on release, and a thumb that
+        // lands on one and slides off becomes the stick instead (no accidental rolls)
+        if (act === 'roll' || act === 'crouch') {
+          this.pend = { id: e.pointerId, act, b, x: e.clientX, y: e.clientY, t: performance.now() };
+          b.classList.add('on');
+          return;
+        }
         this.actions.add(act);
         b.classList.add('on'); setTimeout(() => b.classList.remove('on'), 120);
       });
@@ -69,9 +76,18 @@ export class Input {
   }
   moveP(e) {
     if (this.nade && this.nade.id === e.pointerId) { this.nade.x = e.clientX; this.nade.y = e.clientY; }
+    const pd = this.pend;
+    if (pd && pd.id === e.pointerId && Math.hypot(e.clientX - pd.x, e.clientY - pd.y) > 16) {
+      // slid off the button: this touch was meant for a stick
+      this.pend = null; pd.b.classList.remove('on');
+      const side = (pd.x < window.innerWidth * 0.5) !== !!this.mirror ? 'move' : 'aim';
+      if (!Object.values(this.sticks).some(s => s.side === side))
+        this.sticks[e.pointerId] = { side, ox: pd.x, oy: pd.y, x: pd.x, y: pd.y, sx: pd.x, sy: pd.y, t0: pd.t, path: 0, handoff: true };
+    }
     if (e.pointerType === 'mouse') { this.mouse.x = e.clientX; this.mouse.y = e.clientY; return; }
     const s = this.sticks[e.pointerId];
     if (!s) return;
+    s.path = (s.path || 0) + Math.hypot(e.clientX - s.x, e.clientY - s.y);
     s.x = e.clientX; s.y = e.clientY;
     const dx = s.x - s.ox, dy = s.y - s.oy, d = Math.hypot(dx, dy), max = this.R * 1.25;
     if (d > max) { s.ox = s.x - dx / d * max; s.oy = s.y - dy / d * max; }
@@ -83,16 +99,29 @@ export class Input {
       this.nade = null; this.actions.add('nadeThrow');
       document.querySelector('[data-act="grenade"]')?.classList.remove('on');
     }
+    const pd = this.pend;
+    if (pd && pd.id === e.pointerId) { // a clean tap on DIVE / CROUCH
+      this.pend = null; pd.b.classList.remove('on');
+      if (e.type === 'pointerup' && performance.now() - pd.t < 500) this.actions.add(pd.act);
+    }
     if (e.pointerType === 'mouse') {
       if (e.button === 0) this.mouse.down = false;
       if (e.button === 2) this.mouse.rdown = false;
       return;
     }
-    // swipe-to-dive gesture: a quick, decisive swipe on the move side
-    const st = this.sticks[e.pointerId];
-    if (st && st.side === 'move' && this.swipeDive) {
-      const dx = e.clientX - st.sx, dy = e.clientY - st.sy, d = Math.hypot(dx, dy);
-      if (performance.now() - st.t0 < 230 && d > 50) { this.actions.add('roll'); this.rollDir = { x: dx / d, y: dy / d }; }
+    const st = this.sticks[e.pointerId], now = performance.now();
+    if (st && !st.handoff) {
+      const dx = e.clientX - st.sx, dy = e.clientY - st.sy, d = Math.hypot(dx, dy), dur = now - st.t0;
+      // swipe-to-dive: fast, long and straight, on the move side only
+      if (st.side === 'move' && this.swipeDive && dur < 180 && d > Math.max(85, this.R * 0.9) && d / Math.max(d, st.path || d) > 0.85) {
+        this.actions.add('roll'); this.rollDir = { x: dx / d, y: dy / d };
+      }
+      // double-tap in the same spot to crouch (either side)
+      if (this.tapCrouch && dur < 200 && d < 14) {
+        const lt = this.lastTap;
+        if (lt && now - lt.t < 330 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 40) { this.actions.add('crouch'); this.lastTap = null; }
+        else this.lastTap = { t: now, x: e.clientX, y: e.clientY };
+      } else this.lastTap = null;
     }
     delete this.sticks[e.pointerId];
     this.update();

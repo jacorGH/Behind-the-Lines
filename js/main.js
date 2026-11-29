@@ -40,7 +40,7 @@ const R = new Renderer(cv);
 const input = new Input(cv);
 
 // ------------------------------------------------------------------ controls settings
-const CTL_DEFAULT = { size: 'm', opacity: 'high', mirror: '0', swipeDive: '0', tapHud: '0', hideReplaced: '0', layout: null };
+const CTL_DEFAULT = { size: 'm', opacity: 'high', mirror: '0', swipeDive: '0', tapHud: '0', tapCrouch: '1', hideReplaced: '0', layout: null };
 let ctl = (() => { try { return { ...CTL_DEFAULT, ...JSON.parse(localStorage.getItem('btl-controls') || '{}') }; } catch { return { ...CTL_DEFAULT }; } })();
 const saveCtl = () => { try { localStorage.setItem('btl-controls', JSON.stringify(ctl)); } catch { } };
 const MOVABLE = ['gadget', 'swap', 'reload', 'crouch', 'grenade', 'roll'];
@@ -50,9 +50,10 @@ function applyControls() {
   document.body.dataset.opacity = ctl.opacity;
   document.body.classList.toggle('mirror', ctl.mirror === '1');
   document.body.classList.toggle('tap-hud', ctl.tapHud === '1');
-  input.mirror = ctl.mirror === '1'; input.swipeDive = ctl.swipeDive === '1';
+  input.mirror = ctl.mirror === '1'; input.swipeDive = ctl.swipeDive === '1'; input.tapCrouch = ctl.tapCrouch === '1';
   const hide = ctl.hideReplaced === '1';
   actBtn('roll').classList.toggle('gone', hide && ctl.swipeDive === '1');
+  actBtn('crouch').classList.toggle('gone', hide && ctl.tapCrouch === '1');
   actBtn('swap').classList.toggle('gone', hide && ctl.tapHud === '1');
   actBtn('reload').classList.toggle('gone', hide && ctl.tapHud === '1');
   $('btns').classList.toggle('custom', !!ctl.layout);
